@@ -126,9 +126,7 @@ interface NativeScreenShareStartPayload {
  * Whether the hosting client provides native screen share via the
  * io.sable.screen_share.* widget actions.
  */
-export function isNativeScreenShareMode(
-  widget: WidgetHelpers | null,
-): boolean {
+export function isNativeScreenShareMode(widget: WidgetHelpers | null): boolean {
   const { nativeScreenShare, hideScreensharing } = getUrlParams();
   return widget !== null && nativeScreenShare === true && !hideScreensharing;
 }
@@ -933,7 +931,9 @@ export class NativeScreenShareManager {
 
   private async start(payload: NativeScreenShareStartPayload): Promise<void> {
     if (this.session) {
-      this.logger.info("[MW-main] start(): existing session found, stopping it first");
+      this.logger.info(
+        "[MW-main] start(): existing session found, stopping it first",
+      );
       await this.stop();
     }
 
@@ -1050,11 +1050,18 @@ export class NativeScreenShareManager {
     let workerUrl: string;
     let worker: Worker;
     try {
-      this.logger.info("[MW-main] MEDIA_WORKER len=" + MEDIA_WORKER.length + " head=" + MEDIA_WORKER.substring(0, 60).replace(/\n/g, "\\n"));
+      this.logger.info(
+        "[MW-main] MEDIA_WORKER len=" +
+          MEDIA_WORKER.length +
+          " head=" +
+          MEDIA_WORKER.substring(0, 60).replace(/\n/g, "\\n"),
+      );
       workerUrl = URL.createObjectURL(
         new Blob([MEDIA_WORKER], { type: "application/javascript" }),
       );
-      this.logger.info("[MW-main] blob created, url=" + workerUrl.substring(0, 50));
+      this.logger.info(
+        "[MW-main] blob created, url=" + workerUrl.substring(0, 50),
+      );
       worker = new Worker(workerUrl);
       this.logger.info("[MW-main] worker instantiated");
     } catch (e) {
@@ -1081,16 +1088,15 @@ export class NativeScreenShareManager {
     this.session = session;
 
     const ready = new Promise<MediaWorkerReadyMessage>((resolve, reject) => {
-      const timeout = setTimeout(
-        () => {
-          this.logger.error("[MW-main] TIMEOUT waiting for worker ready");
-          reject(new Error("media worker did not become ready"));
-        },
-        5000,
-      );
+      const timeout = setTimeout(() => {
+        this.logger.error("[MW-main] TIMEOUT waiting for worker ready");
+        reject(new Error("media worker did not become ready"));
+      }, 5000);
       worker.onmessage = (event: MessageEvent<MediaWorkerMessage>): void => {
         const msg = event.data;
-        this.logger.info("[MW-main] worker message: " + (msg?.type || "unknown"));
+        this.logger.info(
+          "[MW-main] worker message: " + (msg?.type || "unknown"),
+        );
         if (msg?.type === "ready") {
           clearTimeout(timeout);
           resolve(msg);
@@ -1099,7 +1105,9 @@ export class NativeScreenShareManager {
         this.onWorkerMessage(session, msg);
       };
       worker.onerror = (event): void => {
-        this.logger.error("[MW-main] worker.onerror: " + (event.message || "no message"));
+        this.logger.error(
+          "[MW-main] worker.onerror: " + (event.message || "no message"),
+        );
         clearTimeout(timeout);
         reject(new Error(`media worker error: ${event.message}`));
       };
