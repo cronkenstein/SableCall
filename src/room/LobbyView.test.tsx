@@ -1,0 +1,231 @@
+/*
+Copyright 2025 New Vector Ltd.
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { of } from "rxjs";
+import { LeaveToHomeProvider } from "../LeaveToHomeContext";
+import { TooltipProvider } from "@vector-im/compound-web";
+import { type MatrixClient } from "matrix-js-sdk";
+import {
+  type Behavior,
+  constant,
+  type LocalMedia,
+} from "@element-hq/matrixrtc-sdk";
+import { axe } from "vitest-axe";
+import {
+  ArrowLeftIcon,
+  ChevronLeftIcon,
+} from "@vector-im/compound-design-tokens/assets/web/icons";
+
+import { LobbyView } from "./LobbyView";
+import { E2eeType } from "../e2ee/e2eeType";
+import {
+  mockMediaDevices,
+  mockMuteStates,
+  restoreAudioCapture,
+  stubAudioCapture,
+} from "../utils/test";
+import { type MediaDevices } from "../state/MediaDevices";
+import { MediaDevicesContext } from "../MediaDevicesContext";
+import { type BackgroundEffectsState } from "../state/BackgroundEffects";
+import { type EncryptionSystem } from "../e2ee/sharedKeyManagement";
+import lobbyStyles from "./LobbyView.module.css";
+import headerStyles from "../Header.module.css";
+import { AppBar } from "../AppBar";
+
+// Somewhere to go home to, so that the lobby offers the way back
+const leaveToHome = vi.fn();
+
+// One instance: the view keys an effect on it
+const processorState$ = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("../tracks/BackgroundEffectsContext", () => ({
+  useBackgroundEffectsState$: (): Behavior<BackgroundEffectsState> =>
+    (processorState$.current ??= constant({
+      supported: false,
+      processor: undefined,
+    })) as Behavior<BackgroundEffectsState>,
+}));
+
+// Media that opens no device: the view is what is under test
+function fakeLocalMedia(): LocalMedia {
+  return {
+    requests: [],
+    tracks$: constant([]),
+    capture: vi.fn(async () => Promise.resolve([])),
+    release: vi.fn(),
+    stop: vi.fn(),
+    takeTracks: () => new Map(),
+  };
+}
+
+vi.mock("react-use-measure", () => ({
+  default: (): [() => void, object] => [(): void => {}, {}],
+}));
+
+vi.mock("../settings/SettingsModal", () => ({
+  SettingsModal: (): null => null,
+  defaultSettingsTab: "general",
+}));
+
+const mockClient = {
+  getUserId: () => "@user:example.org",
+  getDeviceId: () => "DEVICE",
+} as Partial<MatrixClient> as MatrixClient;
+
+const platformMock = vi.hoisted(() => vi.fn(() => "desktop"));
+vi.mock("../Platform", () => ({
+  get platform(): string {
+    return platformMock();
+  },
+}));
+
+const matrixInfo = {
+  userId: "@user:example.org",
+  displayName: "Test User",
+  avatarUrl: "",
+  roomId: "!room:example.org",
+  roomName: "Test Room",
+  roomAvatar: null,
+  e2eeSystem: { kind: E2eeType.NONE } satisfies EncryptionSystem,
+};
+
+function renderLobbyView(
+  props: Partial<Parameters<typeof LobbyView>[0]> = {},
+  withAppBar = false,
+  platform = "android",
+  devices: Partial<MediaDevices> = {},
+): ReturnType<typeof render> {
+  platformMock.mockReturnValue(platform);
+  const mediaDevices = mockMediaDevices(devices);
+  const muteStates = mockMuteStates();
+  const hideHeader = withAppBar ? true : false;
+  const lobbyView = (
+    <LobbyView
+      client={mockClient}
+      matrixInfo={matrixInfo}
+      media={fakeLocalMedia()}
+      muteStates={muteStates}
+      onEnter={() => {}}
+      confineToRoom={false}
+      hideHeader={hideHeader}
+      participantCount={3}
+      onShareClick={null}
+      {...props}
+    />
+  );
+  return render(
+    <LeaveToHomeProvider value={leaveToHome}>
+      <MediaDevicesContext value={mediaDevices}>
+        <TooltipProvider>
+          {withAppBar && <AppBar>{lobbyView}</AppBar>}
+          {!withAppBar && lobbyView}
+        </TooltipProvider>
+      </MediaDevicesContext>
+    </LeaveToHomeProvider>,
+  );
+}
+
+describe("LobbyView", () => {
+  it("renders with header and participant count", async () => {
+    const { container } = renderLobbyView();
+    expect(container).toMatchSnapshot();
+    expect(
+      container.getElementsByClassName(headerStyles.header).length,
+    ).toBeTruthy();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("renders without header", () => {
+    const { container } = renderLobbyView({ hideHeader: true });
+    const els = container.getElementsByClassName(headerStyles.header);
+    for (const el of els) {
+      expect(el).not.toBeVisible();
+    }
+  });
+
+  it("renders with waiting for invite state", () => {
+    const { getByTestId } = renderLobbyView({
+      waitingForInvite: true,
+    });
+    expect(getByTestId("lobby_joinCall")).toHaveClass(lobbyStyles.wait);
+  });
+
+  it("renders with AppBar android", async () => {
+    const { container, getByRole } = renderLobbyView(
+      {
+        waitingForInvite: true,
+      },
+      true,
+      "android",
+    );
+    getByRole("banner");
+    // Check that the primary button uses ArrowLeftIcon (the back/return icon),
+    // not the default CollapseIcon
+    const { container: iconContainer } = render(<ArrowLeftIcon />);
+    const expectedSvgPath = iconContainer
+      .querySelector("path")!
+      .getAttribute("d");
+    const primaryButtonSvgPath = container
+      .querySelector("path")
+      ?.getAttribute("d");
+    expect(primaryButtonSvgPath).toBe(expectedSvgPath);
+    expect(container).toMatchSnapshot();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("renders with AppBar ios", async () => {
+    const { container, getByRole } = renderLobbyView(
+      {
+        waitingForInvite: true,
+      },
+      true,
+      "ios",
+    );
+    getByRole("banner");
+    // Check that the primary button uses ArrowLeftIcon (the back/return icon),
+    // not the default CollapseIcon
+    const { container: iconContainer } = render(<ChevronLeftIcon />);
+    const expectedSvgPath = iconContainer
+      .querySelector("path")!
+      .getAttribute("d");
+    const primaryButtonSvgPath = container
+      .querySelector("path")
+      ?.getAttribute("d");
+    expect(primaryButtonSvgPath).toBe(expectedSvgPath);
+    expect(container).toMatchSnapshot();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("LobbyView microphone level", () => {
+  afterEach(restoreAudioCapture);
+
+  it("shows the microphone level meter", async () => {
+    const capture = stubAudioCapture();
+    capture.grant();
+    const user = userEvent.setup();
+    const { getByRole } = renderLobbyView({}, false, "desktop", {
+      requestDeviceNames: (): void => {},
+      audioInput: {
+        available$: of(
+          new Map([["mic1", { type: "name", name: "Microphone 1" }]]),
+        ),
+        selected$: of({ id: "mic1" }),
+        select: (): void => {},
+      },
+    } as unknown as Partial<MediaDevices>);
+
+    // Pre-join reaches the meter through the same chevron as a call.
+    await user.click(getByRole("button", { name: "Microphone" }));
+
+    expect(
+      await screen.findByRole("meter", { name: "Microphone level" }),
+    ).toBeInTheDocument();
+  });
+});

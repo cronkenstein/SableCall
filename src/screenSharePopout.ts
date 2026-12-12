@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { RemoteVideoTrack, type ElementInfo, type Track } from "livekit-client";
+import { type VideoMediaTrack } from "@element-hq/matrixrtc-sdk";
 import { logger } from "matrix-js-sdk/lib/logger";
 
 /**
@@ -16,6 +16,12 @@ export const SCREEN_SHARE_POPOUT_URL = "about:blank#sable-popout";
 const POPOUT_NAME = "sable-screen-share";
 const POPOUT_MAX_WIDTH = 640;
 const CLOSED_POLL_MS = 500;
+/**
+ * How many consecutive polls may find the stream gone before the pop-out
+ * closes itself: long enough to ride out a re-attach, short enough not to
+ * leave an empty window behind.
+ */
+const STALE_POLLS = 5;
 /** How long the close button shows after opening, before it waits for focus. */
 const CONTROLS_INTRO_MS = 3000;
 
@@ -42,51 +48,11 @@ export interface ScreenSharePopout {
   /** The pop-out's window, while it is open. */
   readonly window: Window;
   /** Shows a different track, when the share is restarted under it. */
-  setTrack(track: Track): void;
+  setTrack(track: VideoMediaTrack): void;
   close(): void;
 }
 
 let current: ScreenSharePopout | null = null;
-
-/** The screen share currently popped out, if any. */
-export function currentScreenSharePopout(): ScreenSharePopout | null {
-  return current && !current.window.closed ? current : null;
-}
-
-/**
- * Tells LiveKit's adaptive stream that the share is being watched in the
- * pop-out, at the pop-out's size. Without it the subscription is paused as soon
- * as the call's own window is hidden — minimised, which is exactly when a
- * pop-out is being used — because LiveKit only sees elements in its own
- * document. Marked as picture in picture, which is what it is, and which keeps
- * the video flowing in the background.
- */
-function watchInPopout(
-  track: Track,
-  video: HTMLVideoElement,
-  popup: Window,
-): () => void {
-  if (!(track instanceof RemoteVideoTrack)) return (): void => {};
-  const info: ElementInfo = {
-    element: video,
-    width: () => video.clientWidth,
-    height: () => video.clientHeight,
-    visible: true,
-    pictureInPicture: true,
-    visibilityChangedAt: Date.now(),
-    observe: (): void => {
-      popup.addEventListener("resize", onResize);
-    },
-    stopObserving: (): void => {
-      popup.removeEventListener("resize", onResize);
-    },
-  };
-  function onResize(): void {
-    info.handleResize?.();
-  }
-  track.observeElementInfo(info);
-  return (): void => track.stopObservingElementInfo(info);
-}
 
 function popoutSize(source: HTMLVideoElement): {
   width: number;
@@ -107,12 +73,17 @@ function popoutSize(source: HTMLVideoElement): {
  * Pops a screen share out into its own window, which the host keeps on top of
  * everything else. Only the shared content goes: the call stays where it is.
  *
- * The window is same-origin and empty, and filled from here: the share's own
- * MediaStreamTrack plays in it, so there is no second decode or re-encode.
- * Returns null when the window could not be opened.
+ * The window is same-origin and empty, and filled from here: the share's track
+ * attaches to the pop-out's video, so there is no second decode or re-encode.
+ * The attached element counts toward the adaptive subscription — treated as
+ * visible picture in picture — which is what keeps the stream flowing while
+ * the call's own window is hidden, minimised, which is exactly when a pop-out
+ * is being used. A track restarted underneath follows along, as the SDK
+ * re-attaches every element to the new track. Returns null when the window
+ * could not be opened.
  */
 export function openScreenSharePopout(
-  track: Track,
+  track: VideoMediaTrack,
   source: HTMLVideoElement,
   title: string,
   closeLabel: string,
@@ -163,19 +134,22 @@ export function openScreenSharePopout(
     if (e.key === "Escape") close();
   });
 
-  let stopWatching = (): void => {};
-  let shownTrack: Track | null = null;
-  const show = (next: Track): void => {
+  let shownTrack: VideoMediaTrack | null = null;
+  const show = (next: VideoMediaTrack): void => {
     if (next === shownTrack) return;
-    stopWatching();
+    shownTrack?.detach(video);
     shownTrack = next;
-    video.srcObject = new MediaStream([next.mediaStreamTrack]);
-    void video.play().catch(() => {
-      // Autoplay of a muted video is allowed; a failure here is transient.
-    });
-    stopWatching = watchInPopout(next, video, popup);
+    next.attach(video);
   };
   show(track);
+
+  // Whether the pop-out has ever shown a frame: the poll below must not read
+  // a still-empty video at opening as a dead share.
+  let everPlayed = false;
+  const onPlaying = (): void => {
+    everPlayed = true;
+  };
+  video.addEventListener("playing", onPlaying);
 
   let closed = false;
   const finish = (): void => {
@@ -184,7 +158,9 @@ export function openScreenSharePopout(
     window.clearInterval(poll);
     window.clearTimeout(introTimer);
     window.removeEventListener("pagehide", close);
-    stopWatching();
+    video.removeEventListener("playing", onPlaying);
+    shownTrack?.detach(video);
+    shownTrack = null;
     video.srcObject = null;
     if (current === handle) current = null;
     onClosed();
@@ -194,10 +170,16 @@ export function openScreenSharePopout(
     finish();
   }
   // Closed by the user: a window has no reliable event for that across hosts.
-  // And the share ending: LiveKit stops a remote track without an event.
+  // And the share ending: its detach leaves the video with no stream, and
+  // nothing is re-attached.
+  let stalePolls = 0;
   const poll = window.setInterval(() => {
     if (popup.closed) finish();
-    else if (shownTrack?.mediaStreamTrack.readyState === "ended") close();
+    else if (everPlayed && video.srcObject === null) {
+      if (++stalePolls >= STALE_POLLS) close();
+    } else {
+      stalePolls = 0;
+    }
   }, CLOSED_POLL_MS);
   // The call going away takes the pop-out with it.
   window.addEventListener("pagehide", close);

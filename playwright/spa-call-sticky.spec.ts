@@ -24,8 +24,14 @@ async function setupTwoUserSpaCall(
   browser: Browser,
   page: Page,
   browserName: string,
-  callName = `HelloCall-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+  opts: {
+    callName?: string;
+    disableGuestLeaveDelegation?: boolean;
+  } = {},
 ): Promise<{ guestPage: Page }> {
+  const callName =
+    opts.callName ??
+    `HelloCall-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   test.skip(
     browserName === "firefox",
     "The is test is not working on firefox CI environment. No mic/audio device inputs so cam/mic are disabled",
@@ -38,7 +44,7 @@ async function setupTwoUserSpaCall(
   await interceptEventSend(
     page,
     // This room is not encrypted, so the event is sent in clear
-    "org.matrix.msc4143.rtc.member",
+    "m.rtc.member",
     (req) => {
       androlHasSentStickyEvent =
         androlHasSentStickyEvent || isStickySend(req.url());
@@ -58,13 +64,16 @@ async function setupTwoUserSpaCall(
 
   await guestPage.goto("/");
 
+  if (opts.disableGuestLeaveDelegation)
+    await SpaHelpers.disableLeaveDelegation(guestPage);
+
   let pevaraHasSentStickyEvent = false;
 
   const pevaraResolver = Promise.withResolvers<void>();
   await interceptEventSend(
     guestPage,
     // This room is not encrypted, so the event is sent in clear
-    "org.matrix.msc4143.rtc.member",
+    "m.rtc.member",
     (req) => {
       pevaraHasSentStickyEvent =
         pevaraHasSentStickyEvent || isStickySend(req.url());
@@ -108,7 +117,13 @@ test("One to One rejoin after improper leave does not crash EC", async ({
   page,
   browserName,
 }) => {
-  const { guestPage } = await setupTwoUserSpaCall(browser, page, browserName);
+  // With delegation, the backend sends the guest's delayed leave event within
+  // moments of the improper leave, so the stale membership this test needs
+  // would be cleaned up before the rejoin. Keep the guest's leave
+  // client-managed so the stale membership lingers.
+  const { guestPage } = await setupTwoUserSpaCall(browser, page, browserName, {
+    disableGuestLeaveDelegation: true,
+  });
 
   await SpaHelpers.expectVideoTilesCount(page, 2);
   await SpaHelpers.expectVideoTilesCount(guestPage, 2);

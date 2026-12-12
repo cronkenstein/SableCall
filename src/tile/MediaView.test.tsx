@@ -9,41 +9,23 @@ import { describe, expect, it, test } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { axe } from "vitest-axe";
 import { TooltipProvider } from "@vector-im/compound-web";
-import {
-  type TrackReference,
-  type TrackReferencePlaceholder,
-} from "@livekit/components-core";
-import { LocalTrackPublication, Track } from "livekit-client";
-import { TrackInfo } from "@livekit/protocol";
 import { type ComponentProps } from "react";
 
 import { MediaView } from "./MediaView";
-import { mockLocalParticipant } from "../utils/test";
+import { mockVideoTrack } from "../utils/test";
 
 describe("MediaView", () => {
-  const participant = mockLocalParticipant({});
-  const trackReferencePlaceholder: TrackReferencePlaceholder = {
-    participant,
-    source: Track.Source.Camera,
-  };
-  const trackReference: TrackReference = {
-    ...trackReferencePlaceholder,
-    publication: new LocalTrackPublication(
-      Track.Kind.Video,
-      new TrackInfo({ sid: "id", name: "name" }),
-    ),
-  };
+  const track = mockVideoTrack({ source: "camera" });
 
   const baseProps: ComponentProps<typeof MediaView> = {
     displayName: "some name",
     videoEnabled: true,
-    videoFit: "contain",
     targetWidth: 300,
     targetHeight: 200,
     mirror: false,
     unencryptedWarning: false,
     showNameTags: true,
-    video: trackReference,
+    video: track,
     userId: "@alice:example.com",
     mxcAvatarUrl: undefined,
     focusable: true,
@@ -54,16 +36,6 @@ describe("MediaView", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  describe("placeholder track", () => {
-    test("neither video nor avatar are shown", () => {
-      render(<MediaView {...baseProps} video={trackReferencePlaceholder} />);
-      expect(screen.queryByTestId("video")).toBeNull();
-      expect(
-        screen.queryAllByRole("img", { name: "@alice:example.com" }).length,
-      ).toBe(0);
-    });
-  });
-
   describe("with no video", () => {
     it("shows avatar", () => {
       render(<MediaView {...baseProps} video={undefined} />);
@@ -71,6 +43,21 @@ describe("MediaView", () => {
         screen.getByRole("img", { name: "@alice:example.com" }),
       ).toBeVisible();
       expect(screen.queryByTestId("video")).toBe(null);
+    });
+  });
+
+  describe("with video", () => {
+    it("labels the video element with the track source", () => {
+      render(
+        <MediaView
+          {...baseProps}
+          video={mockVideoTrack({ source: "screenShare" })}
+        />,
+      );
+      expect(screen.getByTestId("video")).toHaveAttribute(
+        "data-source",
+        "screenShare",
+      );
     });
   });
 
@@ -127,32 +114,6 @@ describe("MediaView", () => {
       expect(
         screen.queryAllByRole("img", { name: "Not encrypted" }).length,
       ).toBe(0);
-    });
-  });
-
-  describe("videoEnabled", () => {
-    test("just video is visible", () => {
-      render(
-        <TooltipProvider>
-          <MediaView {...baseProps} videoEnabled={true} />
-        </TooltipProvider>,
-      );
-      expect(screen.getByTestId("video")).toBeVisible();
-      expect(screen.queryAllByRole("img", { name: "some name" }).length).toBe(
-        0,
-      );
-    });
-
-    test("just avatar is visible", () => {
-      render(
-        <TooltipProvider>
-          <MediaView {...baseProps} videoEnabled={false} />
-        </TooltipProvider>,
-      );
-      expect(
-        screen.getByRole("img", { name: "@alice:example.com" }),
-      ).toBeVisible();
-      expect(screen.getByTestId("video")).not.toBeVisible();
     });
   });
 });

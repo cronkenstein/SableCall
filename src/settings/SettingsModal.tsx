@@ -14,7 +14,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { type MatrixClient } from "matrix-js-sdk";
 import {
   Alert,
   Button,
@@ -24,7 +23,7 @@ import {
   Root as Form,
   Separator,
 } from "@vector-im/compound-web";
-import { type Room as LivekitRoom } from "livekit-client";
+import { type MatrixClient } from "matrix-js-sdk";
 
 import { Modal } from "../Modal";
 import styles from "./SettingsModal.module.css";
@@ -33,12 +32,12 @@ import { ProfileSettingsTab } from "./ProfileSettingsTab";
 import { FeedbackSettingsTab } from "./FeedbackSettingsTab";
 import { iosDeviceMenu$ } from "../state/MediaDevices";
 import { useMediaDevices } from "../MediaDevicesContext";
-import { widget } from "../widget";
+import { useHostBridge } from "../HostBridge";
 import {
   type Setting,
   useSetting,
   soundEffectVolume as soundEffectVolumeSetting,
-  backgroundBlur as backgroundBlurSetting,
+  backgroundEffect as backgroundEffectSetting,
   developerMode,
   allowPipSetting,
   advancedScreenShare as advancedScreenShareSetting,
@@ -61,8 +60,16 @@ import {
 import { PreferencesSettingsTab } from "./PreferencesSettingsTab";
 import { Slider } from "../Slider";
 import { DeviceSelection } from "./DeviceSelection";
-import { useTrackProcessor } from "../livekit/TrackProcessorContext";
-import { DeveloperSettingsTab } from "./DeveloperSettingsTab";
+import { useBackgroundEffects } from "../tracks/BackgroundEffectsContext";
+import {
+  parseEffect,
+  serializeEffect,
+} from "../tracks/backgroundEffectCatalog";
+import {
+  DeveloperSettingsTab,
+  type DeveloperSettingsSnapshot,
+  type TransportInfo,
+} from "./DeveloperSettingsTab";
 import { FieldRow, InputField } from "../input/Input";
 import { useSubmitRageshake } from "./submit-rageshake";
 import { useUrlParams } from "../UrlParams";
@@ -73,6 +80,8 @@ import {
   type RNNoiseSuppressionPreset,
   rnnoiseSuppressionPresets,
 } from "../audio/rnnoiseTypes";
+import { type ViewModel } from "../state/ViewModel.ts";
+import { outOfCallDeveloperSettingsTabViewModel } from "./DeveloperSettingsTabViewModel";
 
 type SettingsTab =
   | "audio"
@@ -83,18 +92,41 @@ type SettingsTab =
   | "more"
   | "developer";
 
+export type SettingsClientParts = Pick<
+  MatrixClient,
+  // Profile and developer tabs
+  | "getUserId"
+  // Profile tab
+  | "getUser"
+  | "setDisplayName"
+  | "setAvatarUrl"
+  | "uploadContent"
+  // Developer tab
+  | "doesServerSupportUnstableFeature"
+  | "getCrypto"
+  | "getDeviceId"
+  | "getDomain"
+  // Developer tab, to authenticate with a transport
+  | "getLivekitToken"
+  | "getOpenIdToken"
+>;
+
 interface Props {
   open: boolean;
   onDismiss: () => void;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
-  client: MatrixClient;
+  client: SettingsClientParts;
   roomId?: string;
-  livekitRooms?: {
-    room: LivekitRoom;
-    url: string;
-    isLocal?: boolean;
-  }[];
+  /** The transports the client is connected to, while in a call. */
+  transports?: TransportInfo[];
+  /** Only available while in a call. Used by the developer tab. */
+  developerSettingsVm?: ViewModel<DeveloperSettingsSnapshot>;
+  /**
+   * While the user's microphone is live in a call, the voice effect preview
+   * is left out: a second capture can cut the call's microphone.
+   */
+  inCall?: boolean;
 }
 
 export const defaultSettingsTab: SettingsTab = "audio";
@@ -110,9 +142,11 @@ export const defaultSettingsTab: SettingsTab = "audio";
 // Generate a `Checkbox` input to turn blur on or off.
 const BlurCheckbox: FC = (): ReactNode => {
   const { t } = useTranslation();
-  const { supported } = useTrackProcessor();
+  const { supported } = useBackgroundEffects();
 
-  const [blurActive, setBlurActive] = useSetting(backgroundBlurSetting);
+  // The camera menu's setting, of which this control sees only blur.
+  const [effect, setEffect] = useSetting(backgroundEffectSetting);
+  const blurActive = parseEffect(effect).kind === "blur";
 
   return (
     <>
@@ -126,8 +160,12 @@ const BlurCheckbox: FC = (): ReactNode => {
             supported ? "" : t("settings.blur_not_supported_by_browser")
           }
           type="checkbox"
-          checked={!!blurActive}
-          onChange={(b): void => setBlurActive(b.target.checked)}
+          checked={blurActive}
+          onChange={(b): void =>
+            setEffect(
+              serializeEffect({ kind: b.target.checked ? "blur" : "none" }),
+            )
+          }
           disabled={!supported}
         />
       </FieldRow>
@@ -445,13 +483,15 @@ export const SettingsModal: FC<Props> = ({
   onTabChange,
   client,
   roomId,
-  livekitRooms,
+  transports,
+  developerSettingsVm,
+  inCall = false,
 }) => {
   const { t } = useTranslation();
 
   const devices = useMediaDevices();
   useEffect(() => {
-    if (open) devices.requestDeviceNames();
+    if (open) devices.requestDeviceNames(); // No-op after the first call
   }, [open, devices]);
 
   const [soundVolume, setSoundVolume] = useSetting(soundEffectVolumeSetting);
@@ -466,6 +506,7 @@ export const SettingsModal: FC<Props> = ({
   // On EC, we decided that it is less confusing for the user if they see those options in the output section
   // rather than the input section.
   const { controlledAudioDevices } = useUrlParams();
+  const hostBridge = useHostBridge();
   // If we are on iOS we will show a button to open the native audio device picker.
   const iosDeviceMenu = useBehavior(iosDeviceMenu$);
 
@@ -524,7 +565,7 @@ export const SettingsModal: FC<Props> = ({
           <Separator />
           <RNNoiseCheckbox />
           <Separator />
-          <VoiceEffectSettings inCall={(livekitRooms?.length ?? 0) > 0} />
+          <VoiceEffectSettings inCall={inCall} />
         </Form>
         <Separator />
         <AudioProcessingSettings />
@@ -628,14 +669,16 @@ export const SettingsModal: FC<Props> = ({
       <DeveloperSettingsTab
         env={import.meta.env}
         client={client}
-        livekitRooms={livekitRooms}
+        transports={transports}
         roomId={roomId}
+        vm={developerSettingsVm ?? outOfCallDeveloperSettingsTabViewModel}
       />
     ),
   };
 
   const tabs = [audioTab, videoTab];
-  if (widget === null) tabs.push(profileTab);
+  // The profile is only ours to edit when the account is ours
+  if (hostBridge.supportsProfileChanges) tabs.push(profileTab);
   tabs.push(preferencesTab);
   if (isRageshakeAvailable || import.meta.env.VITE_PACKAGE === "full") {
     // for full package we want to show the analytics consent checkbox

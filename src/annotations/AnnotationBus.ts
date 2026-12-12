@@ -5,13 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import {
-  ConnectionState,
-  RoomEvent,
-  type RemoteParticipant,
-  type Room as LivekitRoom,
-} from "livekit-client";
+import { type Observable, type Subscription } from "rxjs";
 import { logger } from "matrix-js-sdk/lib/logger";
+import { type DataMessage } from "@element-hq/matrixrtc-sdk";
 
 import {
   ANNOTATION_TOPIC,
@@ -34,12 +30,27 @@ export interface LocalStroke {
 }
 
 /**
- * Carries strokes between everyone in the call, over LiveKit's data channel —
- * encrypted along with the media in an encrypted call.
+ * The text channel the strokes ride on: the call's data channel, beside the
+ * media. The SDK resolves senders to attested members and drops anything
+ * else.
+ */
+export interface AnnotationTransport {
+  /** Who the local user is to everyone else; undefined before it is known. */
+  localIdentity(): string | undefined;
+  /** Sends one encoded segment to every member on the local transport. */
+  send(text: string): Promise<void>;
+  /** What members have sent, on every transport the call is connected to. */
+  data$: Observable<DataMessage>;
+}
+
+/**
+ * Carries strokes between everyone in the call, over the call's data channel
+ * — encrypted along with the media in an encrypted call.
  *
- * A stroke goes out on every room the call is connected to, so it reaches
- * everyone however the call is spread across SFUs; anyone connected to more
- * than one gets it more than once, and the store drops the repeats.
+ * A stroke goes out on the local transport and is received on every one, so
+ * it reaches everyone however the call is spread across SFUs; anyone
+ * connected to more than one gets it more than once, and the store drops the
+ * repeats.
  */
 /** A drawing segment as the host overlay expects it. */
 export interface DrawingSegmentForHost {
@@ -57,56 +68,46 @@ export class AnnotationBus {
   /** Called for every segment applied to the store (local or remote), so the
    *  host can forward it to the drawing overlay on the sharer's screen. */
   public onSegment: ((segment: DrawingSegmentForHost) => void) | undefined;
-  private readonly rooms = new Map<LivekitRoom, () => void>();
+  private transport: AnnotationTransport | undefined;
+  private subscription: Subscription | undefined;
   private nextStroke = 0;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
   private warnedSendFailure = false;
 
-  /** Follows the rooms the call is connected to. */
-  public setRooms(rooms: LivekitRoom[]): void {
-    for (const [room, unsubscribe] of this.rooms) {
-      if (!rooms.includes(room)) {
-        unsubscribe();
-        this.rooms.delete(room);
+  /**
+   * Follows the call's data channel. The channel is stable for the life of
+   * the call; connection state is the channel's own business — `send`
+   * rejects while the local transport is not connected, and `data$` is quiet
+   * on transports the call is not on. Pass `undefined` to stop listening.
+   */
+  public setTransport(transport: AnnotationTransport | undefined): void {
+    this.subscription?.unsubscribe();
+    this.subscription = undefined;
+    this.transport = transport;
+    if (transport === undefined) return;
+    const encoder = new TextEncoder();
+    this.subscription = transport.data$.subscribe((message) => {
+      if (message.topic !== ANNOTATION_TOPIC) return;
+      const segment = decodeSegment(encoder.encode(message.text));
+      if (!segment) return;
+      const sender = message.member.rtcBackendIdentity;
+      if (this.store.apply(sender, segment, performance.now())) {
+        this.startSweeping();
+        this.onSegment?.({
+          sender,
+          colour: strokeColour(sender),
+          stroke: segment.k,
+          segment: segment.n,
+          points: segment.p,
+          last: segment.e === 1,
+        });
       }
-    }
-    for (const room of rooms) {
-      if (this.rooms.has(room)) continue;
-      const onData = (
-        payload: Uint8Array,
-        participant?: RemoteParticipant,
-        _kind?: unknown,
-        topic?: string,
-      ): void => {
-        if (topic !== ANNOTATION_TOPIC || !participant) return;
-        const segment = decodeSegment(payload);
-        if (!segment) return;
-        if (
-          this.store.apply(participant.identity, segment, performance.now())
-        ) {
-          this.startSweeping();
-          this.onSegment?.({
-            sender: participant.identity,
-            colour: strokeColour(participant.identity),
-            stroke: segment.k,
-            segment: segment.n,
-            points: segment.p,
-            last: segment.e === 1,
-          });
-        }
-      };
-      room.on(RoomEvent.DataReceived, onData);
-      this.rooms.set(room, () => room.off(RoomEvent.DataReceived, onData));
-    }
+    });
   }
 
   /** Who the local user is to everyone else, if the call is connected. */
   public localIdentity(): string | undefined {
-    for (const room of this.rooms.keys()) {
-      const identity = room.localParticipant?.identity;
-      if (identity) return identity;
-    }
-    return undefined;
+    return this.transport?.localIdentity();
   }
 
   /**
@@ -162,24 +163,21 @@ export class AnnotationBus {
   }
 
   public dispose(): void {
-    for (const unsubscribe of this.rooms.values()) unsubscribe();
-    this.rooms.clear();
+    this.setTransport(undefined);
     if (this.sweepTimer !== undefined) clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
     this.store.clear();
   }
 
   private publish(payload: Uint8Array<ArrayBuffer>): void {
-    for (const room of this.rooms.keys()) {
-      if (room.state !== ConnectionState.Connected) continue;
-      room.localParticipant
-        .publishData(payload, { reliable: true, topic: ANNOTATION_TOPIC })
-        .catch((e: unknown) => {
-          if (this.warnedSendFailure) return;
-          this.warnedSendFailure = true;
-          logger.warn("Could not send a screen share annotation", e);
-        });
-    }
+    const send = this.transport?.send;
+    if (send === undefined) return;
+    const text = new TextDecoder().decode(payload);
+    void send(text).catch((e: unknown) => {
+      if (this.warnedSendFailure) return;
+      this.warnedSendFailure = true;
+      logger.warn("Could not send a screen share annotation", e);
+    });
   }
 
   private startSweeping(): void {

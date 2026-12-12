@@ -74,7 +74,10 @@ const panNode = vi.mocked(
  * It can also be used to mock the `AudioContext` constructor in tests:
  * `vi.stubGlobal("AudioContext", () => testAudioContext);`
  */
-export const testAudioContext: Partial<AudioContext> & {
+export const testAudioContext: Omit<
+  Partial<AudioContext>,
+  "createMediaStreamDestination"
+> & {
   gain: ReturnType<
     typeof vi.mocked<{
       connect: (node: AudioNode) => AudioNode;

@@ -1,6 +1,7 @@
 node_modules
 .DS_Store
 .env
+/dist-widget-rtc-sdk-example
 dist-ssr
 *.local
 *.bkp
@@ -9,6 +10,9 @@ public/config.json
 backend/synapse_tmp/*
 backend/synapse_tmp_othersite/*
 /coverage
+
+# Transient agent scratch files
+/agent-workspace/
 config.json
 
 # Yarn
@@ -37,3 +41,10 @@ yarn-error.log
 
 *storybook.log
 storybook-static
+
+# Nested checkout made by scripts/layered.sh
+/matrix-js-sdk/
+
+# Claude
+/.claude/*
+!/.claude/skills/

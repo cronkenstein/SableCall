@@ -17,7 +17,7 @@ import {
 
 const RNNOISE_WORKLET_MODULE_URL = "/assets/RNNoiseWorkletModule.js";
 
-vi.mock("./RNNoiseWorkletModule.ts?url", () => ({
+vi.mock("./RNNoiseWorkletModule.ts?worker&url", () => ({
   default: "/assets/RNNoiseWorkletModule.js",
 }));
 
@@ -80,6 +80,21 @@ function createTestContext(sampleRate = 48000): TestContext {
     audioContext,
     track,
   };
+}
+
+/**
+ * A constructor mock for AudioWorkletNode. Vitest rejects the
+ * mockReturnValue shorthands when the mocked function is called with `new`,
+ * so the node goes out as the return of the implementation — the construction
+ * result; calls past `nodes` repeat the last one.
+ */
+function mockWorkletCtor(nodes: AudioWorkletNode[]): ReturnType<typeof vi.fn> {
+  let calls = 0;
+  const ctor = vi.fn();
+  ctor.mockImplementation(function () {
+    return nodes[Math.min(calls++, nodes.length - 1)];
+  });
+  return ctor;
 }
 
 function getGeneratedWorkletCode(): string {
@@ -184,6 +199,7 @@ function instantiateWorkletProcessor(workletCode: string): {
     },
   );
 
+  // oxlint-disable-next-line typescript/no-implied-eval -- runs the worklet code generated from the repo's own source
   const runWorkletModule = new Function(
     "AudioWorkletProcessor",
     "registerProcessor",
@@ -215,7 +231,7 @@ describe("RNNoiseProcessor", () => {
 
   it("initializes audio graph and exposes processed track", async () => {
     const t = createTestContext();
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
     const processor = new RNNoiseProcessor("balanced");
 
     await processor.init({
@@ -236,7 +252,7 @@ describe("RNNoiseProcessor", () => {
 
   it("destroys processing graph and is idempotent", async () => {
     const t = createTestContext();
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
     const processor = new RNNoiseProcessor();
 
     await processor.init({
@@ -266,10 +282,10 @@ describe("RNNoiseProcessor", () => {
   it("restart re-initializes with a new processed track", async () => {
     const first = createTestContext();
     const second = createTestContext();
-    const workletCtor = vi
-      .fn()
-      .mockReturnValueOnce(first.workletNode)
-      .mockReturnValueOnce(second.workletNode);
+    const workletCtor = mockWorkletCtor([
+      first.workletNode,
+      second.workletNode,
+    ]);
     vi.stubGlobal("AudioWorkletNode", workletCtor);
 
     const processor = new RNNoiseProcessor();
@@ -292,7 +308,7 @@ describe("RNNoiseProcessor", () => {
 
   it("loads the worklet module once per AudioContext", async () => {
     const t = createTestContext();
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
     const firstProcessor = new RNNoiseProcessor();
     const secondProcessor = new RNNoiseProcessor();
 
@@ -336,7 +352,7 @@ describe("RNNoiseProcessor", () => {
 
   it("updates worklet preset at runtime", async () => {
     const t = createTestContext();
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
     const processor = new RNNoiseProcessor();
 
     await processor.init({
@@ -355,7 +371,7 @@ describe("RNNoiseProcessor", () => {
 
   it("bypasses RNNoise for unsupported audio context sample rates", async () => {
     const t = createTestContext(44100);
-    const workletCtor = vi.fn().mockReturnValue(t.workletNode);
+    const workletCtor = mockWorkletCtor([t.workletNode]);
     const warningSpy = vi.spyOn(logger, "warn");
     vi.stubGlobal("AudioWorkletNode", workletCtor);
     const processor = new RNNoiseProcessor();
@@ -376,7 +392,7 @@ describe("RNNoiseProcessor", () => {
 
   it("propagates worklet registration failures", async () => {
     const t = createTestContext();
-    const workletCtor = vi.fn().mockReturnValue(t.workletNode);
+    const workletCtor = mockWorkletCtor([t.workletNode]);
     const addModuleError = new Error("Failed to register worklet module");
     t.addModule.mockRejectedValueOnce(addModuleError);
     vi.stubGlobal("AudioWorkletNode", workletCtor);
@@ -395,7 +411,7 @@ describe("RNNoiseProcessor", () => {
 
   it("restarts with the last known audio context when restart omits audioContext", async () => {
     const t = createTestContext();
-    const workletCtor = vi.fn().mockReturnValue(t.workletNode);
+    const workletCtor = mockWorkletCtor([t.workletNode]);
     vi.stubGlobal("AudioWorkletNode", workletCtor);
     const processor = new RNNoiseProcessor();
 
@@ -498,10 +514,10 @@ describe("RNNoiseProcessor", () => {
   it("init() called twice without destroy() cleans up previous nodes", async () => {
     const first = createTestContext();
     const second = createTestContext();
-    const workletCtor = vi
-      .fn()
-      .mockReturnValueOnce(first.workletNode)
-      .mockReturnValueOnce(second.workletNode);
+    const workletCtor = mockWorkletCtor([
+      first.workletNode,
+      second.workletNode,
+    ]);
     vi.stubGlobal("AudioWorkletNode", workletCtor);
 
     const processor = new RNNoiseProcessor();
@@ -536,7 +552,7 @@ describe("RNNoiseProcessor", () => {
         resolveAddModule = resolve;
       }),
     );
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
 
     const processor1 = new RNNoiseProcessor();
     const processor2 = new RNNoiseProcessor();
@@ -567,7 +583,7 @@ describe("RNNoiseProcessor", () => {
         resolveAddModule = resolve;
       }),
     );
-    vi.stubGlobal("AudioWorkletNode", vi.fn().mockReturnValue(t.workletNode));
+    vi.stubGlobal("AudioWorkletNode", mockWorkletCtor([t.workletNode]));
 
     const processor = new RNNoiseProcessor();
     const initPromise = processor.init({

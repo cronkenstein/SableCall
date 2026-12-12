@@ -34,10 +34,11 @@ import {
   EndCallIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 
-import { widget } from "../widget";
+import { useUrlParams } from "../UrlParams";
 
 export type GroupCallLoaded = {
   kind: "loaded";
+  room: Room;
   rtcSession: MatrixRTCSession;
 };
 
@@ -132,6 +133,7 @@ export const useLoadGroupCall = (
   const [state, setState] = useState<GroupCallStatus>({ kind: "loading" });
   const activeRoom = useRef<Room | undefined>(undefined);
   const { t } = useTranslation();
+  const { isWidget } = useUrlParams();
 
   const bannedError = useCallback(
     (): CallTerminatedMessage =>
@@ -249,7 +251,7 @@ export const useLoadGroupCall = (
           // room already joined so we are done here already.
           return room!;
         }
-        if (widget)
+        if (isWidget)
           // in widget mode we never should reach this point. (getRoom should return the room.)
           throw new Error(
             "Room not found. The widget-api did not pass over the relevant room events/information.",
@@ -280,7 +282,7 @@ export const useLoadGroupCall = (
             );
           }
           if (
-            roomSummary === undefined ||
+            roomSummary?.join_rule === undefined ||
             roomSummary.join_rule === JoinRule.Public
           ) {
             room = await client.joinRoom(roomId, {
@@ -323,16 +325,20 @@ export const useLoadGroupCall = (
       );
       await client.waitUntilRoomReadyForGroupCalls(room.roomId);
       logger.info(`${roomIdOrAlias}, is ready for group calls`);
-      return room;
+      // `joinRoom` hands back a detached room when the sync has not brought the
+      // room in yet; only  the client's own copy is kept up to date
+      return client.getRoom(room.roomId) ?? room;
     };
 
-    const fetchOrCreateGroupCall = async (): Promise<MatrixRTCSession> => {
+    const fetchOrCreateGroupCall = async (): Promise<
+      Pick<GroupCallLoaded, "room" | "rtcSession">
+    > => {
       const room = await fetchOrCreateRoom();
       activeRoom.current = room;
       logger.debug(`Fetched / joined room ${roomIdOrAlias}`);
 
       const rtcSession = client.matrixRTC.getRoomSession(room);
-      return rtcSession;
+      return { room, rtcSession };
     };
 
     const waitForClientSyncing = async (): Promise<void> => {
@@ -366,13 +372,16 @@ export const useLoadGroupCall = (
       logger.log("Start loading group call");
       waitForClientSyncing()
         .then(fetchOrCreateGroupCall)
-        .then((rtcSession) => setState({ kind: "loaded", rtcSession }))
+        .then(({ room, rtcSession }) =>
+          setState({ kind: "loaded", room, rtcSession }),
+        )
         .then(observeMyMembership)
         .catch((error) => setState({ kind: "failed", error }));
     }
   }, [
     bannedError,
     client,
+    isWidget,
     knockRejectError,
     removeNoticeError,
     roomIdOrAlias,

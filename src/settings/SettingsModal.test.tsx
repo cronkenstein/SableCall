@@ -15,10 +15,12 @@ import type { ReactNode } from "react";
 import { SettingsModal } from "./SettingsModal";
 import {
   advancedCamera,
+  backgroundEffect,
   rnnoiseNoiseSuppression,
   rnnoiseNoiseSuppressionPreset,
 } from "./settings";
 import { supportsRNNoiseProcessor } from "../audio/RNNoiseProcessor";
+import { type BackgroundEffectsState } from "../state/BackgroundEffects";
 
 const { mockRequestDeviceNames } = vi.hoisted(() => ({
   mockRequestDeviceNames: vi.fn(),
@@ -73,8 +75,8 @@ vi.mock("./DeviceSelection", () => ({
   DeviceSelection: (): ReactNode => <div data-testid="device-selection" />,
 }));
 
-vi.mock("../livekit/TrackProcessorContext", () => ({
-  useTrackProcessor: (): { supported: boolean; processor: undefined } => ({
+vi.mock("../tracks/BackgroundEffectsContext", () => ({
+  useBackgroundEffects: (): BackgroundEffectsState => ({
     supported: true,
     processor: undefined,
   }),
@@ -120,16 +122,20 @@ function renderSettingsModal(tab: "audio" | "video" = "audio"): void {
   );
 }
 
+function stubResizeObserver(): void {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class ResizeObserver {
+      public observe(): void {}
+      public unobserve(): void {}
+      public disconnect(): void {}
+    },
+  );
+}
+
 describe("SettingsModal RNNoise controls", () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class ResizeObserver {
-        public observe(): void {}
-        public unobserve(): void {}
-        public disconnect(): void {}
-      },
-    );
+    stubResizeObserver();
     localStorage.clear();
     mockRequestDeviceNames.mockClear();
     rnnoiseNoiseSuppressionPreset.setValue("conservative");
@@ -191,14 +197,7 @@ describe("SettingsModal RNNoise controls", () => {
 
 describe("SettingsModal media quality notice", () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class ResizeObserver {
-        public observe(): void {}
-        public unobserve(): void {}
-        public disconnect(): void {}
-      },
-    );
+    stubResizeObserver();
     localStorage.clear();
     advancedCamera.setValue(false);
   });
@@ -216,11 +215,11 @@ describe("SettingsModal media quality notice", () => {
 
     expect(screen.queryByText("Takes effect on your next call")).toBeNull();
 
-    await userEvent.click(
-      screen.getByLabelText("Advanced camera settings"),
-    );
+    await userEvent.click(screen.getByLabelText("Advanced camera settings"));
 
-    expect(screen.getByText("Takes effect on your next call")).toBeInTheDocument();
+    expect(
+      screen.getByText("Takes effect on your next call"),
+    ).toBeInTheDocument();
   });
 
   it("warns on audio processing but not on the settings that apply live", () => {
@@ -231,6 +230,47 @@ describe("SettingsModal media quality notice", () => {
     renderSettingsModal("audio");
 
     expect(screen.getByText("Audio processing")).toBeInTheDocument();
-    expect(screen.getAllByText("Takes effect on your next call")).toHaveLength(1);
+    expect(screen.getAllByText("Takes effect on your next call")).toHaveLength(
+      1,
+    );
+  });
+});
+
+describe("SettingsModal background blur", () => {
+  beforeEach(() => {
+    stubResizeObserver();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    backgroundEffect.setValue("none");
+  });
+
+  const blurControl = (): HTMLElement =>
+    screen.getByRole("checkbox", { name: "Blur the background of the video" });
+
+  it("blur control turns blur on and off", async () => {
+    const user = userEvent.setup();
+    renderSettingsModal("video");
+    expect(blurControl()).not.toBeChecked();
+
+    await user.click(blurControl());
+    expect(backgroundEffect.getValue()).toBe("blur");
+    expect(blurControl()).toBeChecked();
+
+    await user.click(blurControl());
+    expect(backgroundEffect.getValue()).toBe("none");
+    expect(blurControl()).not.toBeChecked();
+  });
+
+  it("blur control reflects and replaces an image background", async () => {
+    const user = userEvent.setup();
+    backgroundEffect.setValue("image:arc");
+    renderSettingsModal("video");
+    expect(blurControl()).not.toBeChecked();
+
+    await user.click(blurControl());
+    expect(backgroundEffect.getValue()).toBe("blur");
   });
 });

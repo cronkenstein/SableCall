@@ -10,6 +10,7 @@ Please see LICENSE in the repository root for full details.
   inline-size: 100%;
   display: flex;
   border-radius: var(--cpd-space-6x);
+  box-shadow: var(--draggable-shadow);
   contain: strict;
   overflow-x: auto;
   overflow-y: hidden;
@@ -22,7 +23,7 @@ Please see LICENSE in the repository root for full details.
   scroll-behavior: smooth; */
 }
 
-.tile.maximised .contents {
+.tile[data-maximised="true"] .contents {
   border-radius: 0;
 }
 
@@ -33,7 +34,7 @@ Please see LICENSE in the repository root for full details.
   --media-view-fg-inset: 10px;
 }
 
-.maximised .item {
+.tile[data-maximised="true"] .item {
   /* Ensure that foreground elements lie within the safe area */
   --media-view-fg-inset: calc(var(--call-view-safe-area-inset-top, 0px) + 10px)
     calc(env(safe-area-inset-right) + 10px)
@@ -110,7 +111,10 @@ Please see LICENSE in the repository root for full details.
   display: flex;
   gap: var(--cpd-space-2x);
   position: absolute;
-  inset-block-end: var(--cpd-space-1x);
+  /* Ensure that the buttons lie within the safe area */
+  inset-block-end: calc(
+    var(--call-view-safe-area-inset-bottom, 0px) + var(--cpd-space-1x)
+  );
   inset-inline-end: var(--cpd-space-1x);
   z-index: 1;
 }
@@ -238,7 +242,7 @@ sight, hover or not, and looks pressed. */
   opacity: 1;
 }
 
-.maximised .indicators {
+.tile[data-maximised="true"] .indicators {
   inset-block-end: calc(-1 * var(--cpd-space-4x) - 2px);
   justify-content: center;
 }

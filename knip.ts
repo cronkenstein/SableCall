@@ -9,33 +9,52 @@ import { type KnipConfig } from "knip";
 
 export default {
   vite: {
-    config: ["vite.config.ts", "vite-embedded.config.ts", "vite-sdk.config.ts"],
+    config: [
+      "vite.config.ts",
+      "vite-embedded.config.ts",
+      "vite-sdk.config.ts",
+      "vite-sdk-dev.config.ts",
+      "vite-widget-rtc-sdk.config.ts",
+      "vite-widget-rtc-sdk-dev.config.ts",
+      "vite-component.config.ts",
+      "vite-component-dev.config.ts",
+    ],
   },
-  entry: ["src/main.tsx", "i18next-parser.config.ts"],
+  entry: ["src/main.tsx", "eslint/index.js", "i18next.config.ts"],
   ignoreBinaries: [
     // This is deprecated, so Knip doesn't actually recognize it as a globally
     // installed binary. TODO We should switch to Compose v2:
     // https://docs.docker.com/compose/migrate/
     "docker-compose",
+    // This is a shell built-in.
+    "printf",
   ],
-  ignoreFiles: ["scripts/.pnpmfile.cjs", "scripts/native-screenshare/*.mjs"],
+  ignoreFiles: [
+    "scripts/.pnpmfile.cjs",
+    "scripts/native-screenshare/*.mjs",
+    // Deliberately added prior to any component or business logic
+    // implementation
+    "src/state/ServiceInterruptionsViewModel.ts",
+    // Committed build output, not source
+    "dist/**",
+    "embedded/web/dist/**",
+    // Staged for the SDK port: native screen share moved out of the app's
+    // import graph with the v0.30.0 merge
+    "src/nativeShare/AppAudioShare.ts",
+    "src/nativeShare/NativeScreenShare.ts",
+  ],
   ignoreDependencies: [
     // Used in CSS
     "normalize.css",
     // Used for its global type declarations
     "@types/grecaptcha",
-    // Because we use matrix-js-sdk as a Git dependency rather than consuming
-    // the proper release artifacts, and also import directly from src/, we're
-    // forced to re-install some of the types that it depends on even though
-    // these look unused to Knip
-    "@types/content-type",
     "@types/sdp-transform",
-    "@types/uuid",
-    // We obviously use this, but if the package has been linked with pnpm link,
-    // then Knip will flag it as a false positive
-    // https://github.com/webpro-nl/knip/issues/766
-    "@vector-im/compound-web",
-    "matrix-widget-api",
+    // Used by oxlint
+    "eslint-plugin-element-call",
+    "eslint-plugin-storybook",
   ],
+  // Exports tagged `@knip-keep` in JSDoc are exempt from the unused-exports
+  // report; the tag says why, next to the export
+  tags: ["knip-keep"],
   ignoreExportsUsedInFile: true,
 } satisfies KnipConfig;

@@ -33,7 +33,9 @@ export function isDocumentFullscreen(): boolean {
   return !!(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
-async function requestElementFullscreen(element: HTMLElement): Promise<boolean> {
+async function requestElementFullscreen(
+  element: HTMLElement,
+): Promise<boolean> {
   try {
     if (typeof element.requestFullscreen === "function") {
       await element.requestFullscreen();
@@ -51,7 +53,10 @@ async function requestElementFullscreen(element: HTMLElement): Promise<boolean> 
 
 async function exitElementFullscreen(): Promise<boolean> {
   try {
-    if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+    if (
+      document.fullscreenElement &&
+      typeof document.exitFullscreen === "function"
+    ) {
       await document.exitFullscreen();
       return true;
     }
@@ -116,7 +121,8 @@ export function subscribeHostFullscreenChanges(
   onChange: (fullscreen: boolean) => void,
 ): () => void {
   const onMessage = (event: MessageEvent): void => {
-    const data = event.data as Partial<SableCallHostFullscreenChangedMessage> | null;
+    const data =
+      event.data as Partial<SableCallHostFullscreenChangedMessage> | null;
     if (
       !data ||
       data.source !== SABLE_CALL_HOST_REPLY_SOURCE ||

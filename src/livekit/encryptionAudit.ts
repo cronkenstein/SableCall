@@ -15,8 +15,6 @@ import {
 } from "livekit-client";
 import { logger as rootLogger } from "matrix-js-sdk/lib/logger";
 
-const logger = rootLogger.getChild("[EncryptionAudit]");
-
 /*
  * Answers "is this call actually encrypted?" from inside the call, for every
  * LiveKit room it uses.
@@ -137,9 +135,13 @@ const isEncryptedCall = (room: Room): boolean =>
 /**
  * Start recording a room's encryption state. Call it once, as the room is
  * created and before it connects, so no acknowledgement is missed.
+ *
+ * @knip-keep Its only caller (the connection factory) moved into the SDK
+ * with the v0.30.0 merge; the port of this watcher to the SDK is pending.
  */
 export function watchRoomEncryption(room: Room): void {
   if (watched.has(room)) return;
+  const logger = rootLogger.getChild("[EncryptionAudit]");
   const state: Watched = {
     label: `#${nextRoomNumber++}`,
     decrypting: new Map(),

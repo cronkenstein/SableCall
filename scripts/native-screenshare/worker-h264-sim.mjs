@@ -7,13 +7,18 @@
 import { readFileSync } from "node:fs";
 
 const ts = readFileSync(
-  new URL("../../src/state/CallViewModel/localMember/NativeScreenShare.ts", import.meta.url),
+  new URL(
+    "../../src/state/CallViewModel/localMember/NativeScreenShare.ts",
+    import.meta.url,
+  ),
   "utf8",
 );
 const match = ts.match(/const MEDIA_WORKER = `\n([\s\S]*?)\n`;/);
 if (!match) throw new Error("worker source not found");
 const constants = {};
-for (const m of ts.matchAll(/^const ([A-Z_0-9]+) = ([0-9.]+|0x[0-9a-f]+);$/gim)) {
+for (const m of ts.matchAll(
+  /^const ([A-Z_0-9]+) = ([0-9.]+|0x[0-9a-f]+);$/gim,
+)) {
   constants[m[1]] = m[2];
 }
 const source = match[1].replace(/\$\{([A-Z_0-9]+)\}/g, (_, n) => {
@@ -46,7 +51,11 @@ class FakeVideoDecoder {
       failNextDecode = false;
       throw new Error("simulated decode failure");
     }
-    decoded.push({ type: chunk.type, timestamp: chunk.timestamp, config: this.config });
+    decoded.push({
+      type: chunk.type,
+      timestamp: chunk.timestamp,
+      config: this.config,
+    });
   }
   close() {
     this.closed = true;
@@ -107,27 +116,48 @@ const BASE = 5_000_000_000; // absolute host-clock microseconds
 
 // 1. Delta before any keyframe must be ignored (no decoder yet).
 api.onMedia(videoMessage([DELTA], BASE));
-console.assert(decoded.length === 0 && decoderInstances === 0, "delta before key ignored");
+console.assert(
+  decoded.length === 0 && decoderInstances === 0,
+  "delta before key ignored",
+);
 
 // 2. Keyframe configures decoder from SPS and decodes as 'key' at t=rebased.
 api.onMedia(videoMessage([SPS, PPS, IDR], BASE + 1000));
 console.assert(decoderInstances === 1, "decoder created");
-console.assert(decoded.length === 1 && decoded[0].type === "key", "keyframe decoded");
-console.assert(decoded[0].config.codec === "avc1.640028", `codec string: ${decoded[0].config.codec}`);
-console.assert(decoded[0].config.optimizeForLatency === true, "low latency config");
+console.assert(
+  decoded.length === 1 && decoded[0].type === "key",
+  "keyframe decoded",
+);
+console.assert(
+  decoded[0].config.codec === "avc1.640028",
+  `codec string: ${decoded[0].config.codec}`,
+);
+console.assert(
+  decoded[0].config.optimizeForLatency === true,
+  "low latency config",
+);
 // Rebase note: the delta at BASE set baseTimestamp even though it was skipped.
-console.assert(decoded[0].timestamp === 1000, `rebased ts: ${decoded[0].timestamp}`);
+console.assert(
+  decoded[0].timestamp === 1000,
+  `rebased ts: ${decoded[0].timestamp}`,
+);
 
 // 3. Delta decodes as 'delta'.
 api.onMedia(videoMessage([DELTA], BASE + 34_333));
-console.assert(decoded[1].type === "delta" && decoded[1].timestamp === 34_333, "delta decoded");
+console.assert(
+  decoded[1].type === "delta" && decoded[1].timestamp === 34_333,
+  "delta decoded",
+);
 
 // 4. Backlogged decoder drops deltas but accepts keyframes.
 simulatedQueueSize = 20;
 api.onMedia(videoMessage([DELTA], BASE + 60_000));
 console.assert(decoded.length === 2, "backlogged delta dropped");
 api.onMedia(videoMessage([SPS, PPS, IDR], BASE + 90_000));
-console.assert(decoded.length === 3 && decoded[2].type === "key", "backlogged key accepted");
+console.assert(
+  decoded.length === 3 && decoded[2].type === "key",
+  "backlogged key accepted",
+);
 simulatedQueueSize = 0;
 
 // 5. Decode failure disposes the decoder; next keyframe rebuilds it.
@@ -137,7 +167,10 @@ console.assert(api.getDecoder() === null, "decoder disposed after failure");
 api.onMedia(videoMessage([DELTA], BASE + 150_000));
 console.assert(decoded.length === 3, "delta without decoder ignored");
 api.onMedia(videoMessage([SPS, PPS, IDR], BASE + 180_000));
-console.assert(decoderInstances === 2 && decoded.length === 4 && decoded[3].type === "key", "decoder rebuilt on keyframe");
+console.assert(
+  decoderInstances === 2 && decoded.length === 4 && decoded[3].type === "key",
+  "decoder rebuilt on keyframe",
+);
 
 console.log(`decoded=${decoded.length} instances=${decoderInstances}`);
 console.log("PASS: worker H.264 handling behaves correctly");

@@ -6,10 +6,14 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { describe, expect, vi, it, beforeEach } from "vitest";
-import { createRoomWidgetClient, EventType } from "matrix-js-sdk";
+import {
+  createRoomWidgetClient,
+  EventType,
+  UNSTABLE_ELEMENT_FUNCTIONAL_USERS,
+} from "matrix-js-sdk";
 
 import { getUrlParams } from "./UrlParams";
-import { initializeWidget, widget } from "./widget";
+import { initializeWidget } from "./widget";
 import { Config } from "./config/Config";
 import { ElementCallReactionEventType } from "./reactions";
 
@@ -42,7 +46,7 @@ beforeEach(() => {
 
 describe("widget", () => {
   it("should create an embedded client with the correct params", () => {
-    initializeWidget("ANYRTCAPP");
+    const widget = initializeWidget("ANYRTCAPP");
 
     expect(getUrlParams()).toStrictEqual({
       widgetId: "id",
@@ -67,6 +71,7 @@ describe("widget", () => {
       ElementCallReactionEventType,
       EventType.RTCDecline,
       EventType.RTCMembership,
+      "m.rtc.member",
     ];
 
     const sendState = [
@@ -85,6 +90,7 @@ describe("widget", () => {
       { eventType: EventType.RoomName },
       { eventType: EventType.RoomMember },
       { eventType: EventType.RoomEncryption },
+      { eventType: UNSTABLE_ELEMENT_FUNCTIONAL_USERS.name },
       { eventType: EventType.GroupCallMemberPrefix },
     ];
 
@@ -100,6 +106,7 @@ describe("widget", () => {
       EventType.CallSDPStreamMetadataChangedPrefix,
       EventType.CallReplaces,
       EventType.CallEncryptionKeysPrefix,
+      "m.rtc.encryption_key",
     ];
 
     expect(createRoomWidgetClientSpy.mock.calls[0][1]).toStrictEqual({
@@ -110,6 +117,9 @@ describe("widget", () => {
       sendToDevice: sendRecvToDevice,
       receiveToDevice: sendRecvToDevice,
       turnServers: false,
+      rtcTransports: true,
+      rtcLivekitGetToken: true,
+      rtcLivekitDelegateDelayedLeave: true,
       sendDelayedEvents: true,
       updateDelayedEvents: true,
       sendSticky: true,

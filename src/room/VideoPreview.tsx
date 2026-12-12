@@ -7,7 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { useEffect, useMemo, useRef, type FC, type ReactNode } from "react";
 import useMeasure from "react-use-measure";
-import { facingModeFromLocalTrack, type LocalVideoTrack } from "livekit-client";
+import { constant, type LocalVideoMediaTrack } from "@element-hq/matrixrtc-sdk";
 import classNames from "classnames";
 import { useTranslation } from "react-i18next";
 
@@ -15,6 +15,10 @@ import { allowPipSetting, useSetting } from "../settings/settings";
 import { TileAvatar } from "../tile/TileAvatar";
 import styles from "./VideoPreview.module.css";
 import { type EncryptionSystem } from "../e2ee/sharedKeyManagement";
+import videoPlaceholder from "../graphics/video-placeholder.gif";
+import { useBehavior } from "../useBehavior";
+
+const noFacingMode = constant(undefined);
 
 export type MatrixInfo = {
   userId: string;
@@ -22,7 +26,6 @@ export type MatrixInfo = {
   avatarUrl: string;
   roomId: string;
   roomName: string;
-  roomAlias: string | null;
   roomAvatar: string | null;
   e2eeSystem: EncryptionSystem;
 };
@@ -30,7 +33,7 @@ export type MatrixInfo = {
 interface Props {
   matrixInfo: MatrixInfo;
   videoEnabled: boolean;
-  videoTrack: LocalVideoTrack | null;
+  videoTrack: LocalVideoMediaTrack | null;
   children: ReactNode;
 }
 
@@ -48,14 +51,12 @@ export const VideoPreview: FC<Props> = ({
   const [allowPip] = useSetting(allowPipSetting);
 
   useEffect(() => {
-    // Effect to connect the videoTrack with the video element.
-    if (videoEl.current) {
-      videoTrack?.attach(videoEl.current);
-    }
-    return (): void => {
-      videoTrack?.detach();
-    };
+    const element = videoEl.current;
+    if (!element || !videoTrack) return;
+    videoTrack.attach(element);
+    return (): void => videoTrack.detach(element);
   }, [videoTrack]);
+  const facingMode = useBehavior(videoTrack?.facingMode$ ?? noFacingMode);
 
   const cameraIsStarting = useMemo(
     () => videoEnabled && !videoTrack,
@@ -65,18 +66,16 @@ export const VideoPreview: FC<Props> = ({
   return (
     <div className={classNames(styles.preview)} ref={previewRef}>
       <video
-        className={
-          videoTrack &&
-          facingModeFromLocalTrack(videoTrack).facingMode === "user"
-            ? styles.mirror
-            : undefined
-        }
+        className={facingMode === "user" ? styles.mirror : undefined}
         ref={videoEl}
         muted
         playsInline
         // There's no reason for this to be focusable
         tabIndex={-1}
         disablePictureInPicture={!allowPip}
+        // Set the placeholder to a small transparent image. (On Android web
+        // views the default poster image is particularly ugly.)
+        poster={videoPlaceholder}
       />
       {(!videoEnabled || cameraIsStarting) && (
         <>

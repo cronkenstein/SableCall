@@ -49,7 +49,12 @@ export type MicrophoneProcessorConfig = {
   voice: VoiceEffectPreset;
 };
 
-/** Whether `config` needs the processor at all. */
+/**
+ * Whether `config` needs the processor at all.
+ *
+ * @knip-keep Orphaned by the v0.30.0 merge: mic publishing moved into the
+ * SDK, and its publish request carries no processor yet. Port pending.
+ */
 export function microphoneProcessorWanted(
   config: MicrophoneProcessorConfig,
 ): boolean {
@@ -66,6 +71,9 @@ export function microphoneProcessorWanted(
  * Either stage can be switched on, off or to another preset during a call
  * (`configure`); the graph is rewired in place, so the track is never
  * restarted for it.
+ *
+ * @knip-keep Orphaned by the v0.30.0 merge: mic publishing moved into the
+ * SDK, and its publish request carries no processor yet. Port pending.
  */
 export class MicrophoneProcessor implements TrackProcessor<
   Track.Kind.Audio,

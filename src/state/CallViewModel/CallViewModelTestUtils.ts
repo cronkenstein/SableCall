@@ -7,22 +7,29 @@ Please see LICENSE in the repository root for full details.
 */
 
 import {
-  ConnectionState,
-  type Participant,
-  ParticipantEvent,
-  type RemoteParticipant,
-  type Room as LivekitRoom,
-  type TrackPublication,
-} from "livekit-client";
+  type Behavior,
+  constant,
+  E2eeType,
+  type LocalRTCMember,
+  type ParticipationState,
+  type RTCParticipation,
+  type MatrixRTCMode,
+  type ObservableScope,
+  type RemoteRTCMember,
+} from "@element-hq/matrixrtc-sdk";
 import { SyncState } from "matrix-js-sdk/lib/sync";
-import { BehaviorSubject, combineLatest, map, of } from "rxjs";
-import { onTestFinished, vi } from "vitest";
-import { ClientEvent, type RoomMember, type MatrixClient } from "matrix-js-sdk";
+import { BehaviorSubject, map, of, switchMap } from "rxjs";
+import {
+  ClientEvent,
+  KnownMembership,
+  type MatrixEvent,
+  type RoomMember,
+  type MatrixClient,
+  UNSTABLE_ELEMENT_FUNCTIONAL_USERS,
+} from "matrix-js-sdk";
 import EventEmitter from "events";
-import * as ComponentsCore from "@livekit/components-core";
 
 import type { CallMembership } from "matrix-js-sdk/lib/matrixrtc";
-import { E2eeType } from "../../e2ee/e2eeType";
 import { type RaisedHandInfo, type ReactionInfo } from "../../reactions";
 import {
   type CallViewModel,
@@ -30,17 +37,22 @@ import {
   type CallViewModelOptions,
 } from "./CallViewModel";
 import {
-  exampleSfuConfig,
-  exampleTransport,
+  createSentCallNotification$,
+  observeSentCallNotification$,
+} from "./CallNotificationLifecycle";
+import {
   mockConfig,
-  MockConnection,
-  mockLivekitRoom,
-  mockLocalParticipant,
+  mockLiveTimeline,
   mockMatrixRoom,
   mockMatrixRoomMember,
+  mockRTCParticipation,
+  mockAudioTrack,
   mockMediaDevices,
+  mockVideoTrack,
+  type MockTracks,
   mockMuteStates,
   MockRTCSession,
+  mockRTCMember,
   testScope,
 } from "../../utils/test";
 import {
@@ -53,10 +65,7 @@ import {
   local,
   localRtcMember,
 } from "../../utils/test-fixtures";
-import { type Behavior, constant } from "../Behavior";
-import { type ProcessorState } from "../../livekit/TrackProcessorContext";
 import { type MediaDevices } from "../MediaDevices";
-import { type MatrixRTCMode } from "../../settings/settings";
 
 mockConfig({
   livekit: { livekit_service_url: "http://my-default-service-url.com" },
@@ -66,20 +75,29 @@ const carol = local;
 
 const dave = mockMatrixRoomMember(daveRTLRtcMember, { rawDisplayName: "Dave" });
 
+/** Whoever publishes media: a stand-in for a LiveKit participant, by identity. */
+export interface Participant {
+  identity: string;
+}
+
 export interface CallViewModelInputs {
-  remoteParticipants$: Behavior<RemoteParticipant[]>;
+  /** The members whose media has arrived. The local member's always has. */
+  remoteParticipants$: Behavior<Participant[]>;
   rtcMembers$: Behavior<Partial<CallMembership>[]>;
   roomMembers: RoomMember[];
-  livekitConnectionState$: Behavior<ConnectionState>;
+  /** The user IDs the room marks as functional members (bots). */
+  functionalMembers: string[];
+  /** Whether the local transport is connected. */
+  connected$: Behavior<boolean>;
   speaking: Map<Participant, Behavior<boolean>>;
   videoEnabled: Map<Participant, Behavior<boolean>>;
   sharingScreen: Map<Participant, Behavior<boolean>>;
   mediaDevices: MediaDevices;
   initialSyncState: SyncState;
-  windowSize$: Behavior<{ width: number; height: number }>;
+  viewSize$: Behavior<{ width: number; height: number }>;
 }
 
-export const localParticipant = mockLocalParticipant({ identity: "" });
+export const localParticipant: Participant = { identity: "" };
 
 export function withCallViewModel(mode: MatrixRTCMode) {
   return (
@@ -95,21 +113,22 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         dave,
         daveRTL,
       ],
-      livekitConnectionState$: connectionState$ = constant(
-        ConnectionState.Connected,
-      ),
+      functionalMembers = [],
+      connected$ = constant(true),
       speaking = new Map(),
       videoEnabled = new Map(),
       sharingScreen = new Map(),
       mediaDevices = mockMediaDevices({}),
       initialSyncState = SyncState.Syncing,
-      windowSize$ = constant({ width: 1000, height: 800 }),
+      viewSize$ = constant({ width: 1000, height: 800 }),
     }: Partial<CallViewModelInputs> = {},
     continuation: (
       vm: CallViewModel,
       rtcSession: MockRTCSession,
       subjects: {
         raisedHands$: BehaviorSubject<Record<string, RaisedHandInfo>>;
+        /** The participation the view model was built on, with spies for its calls. */
+        rtcParticipation: RTCParticipation;
       },
       setSyncState: (value: SyncState) => void,
     ) => void,
@@ -138,128 +157,160 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         public getSyncState(): SyncState {
           return syncState;
         }
-        public getAccessToken(): string | null {
-          return "a-token";
-        }
       })() as Partial<MatrixClient> as MatrixClient,
       getMembers: () => roomMembers,
-      getMembersWithMembership: () => roomMembers,
+      getMembersWithMembership: (membership: string) =>
+        membership === KnownMembership.Join ? roomMembers : [],
+      getLiveTimeline: mockLiveTimeline((type, stateKey) =>
+        UNSTABLE_ELEMENT_FUNCTIONAL_USERS.matches(type) && stateKey === ""
+          ? ({
+              getContent: () => ({ service_members: functionalMembers }),
+            } as Partial<MatrixEvent> as MatrixEvent)
+          : null,
+      ),
+      _unstable_getStickyEvents: () => [],
     });
     const rtcSession = new MockRTCSession(room, []).withMemberships(
       rtcMembers$,
     );
-    const participantsSpy = vi
-      .spyOn(ComponentsCore, "connectedParticipantsObserver")
-      .mockReturnValue(remoteParticipants$);
-    const mediaSpy = vi
-      .spyOn(ComponentsCore, "observeParticipantMedia")
-      .mockImplementation((p) => {
-        return (videoEnabled.get(p) ?? constant(false)).pipe(
-          map((videoEnabled) => ({
-            participant: p,
-            isMicrophoneEnabled: false,
-            isCameraEnabled: videoEnabled,
-            isScreenShareEnabled: false,
-            cameraTrack: {
-              isMuted: !videoEnabled,
-            } as unknown as TrackPublication,
-          })),
-        );
-      });
-    const eventsSpy = vi
-      .spyOn(ComponentsCore, "observeParticipantEvents")
-      .mockImplementation((p, ...eventTypes) => {
-        return combineLatest([
-          (eventTypes.includes(ParticipantEvent.IsSpeakingChanged) &&
-            speaking.get(p)) ||
-            constant(false),
-          (eventTypes.includes(ParticipantEvent.TrackPublished) &&
-            sharingScreen.get(p)) ||
-            constant(false),
-        ]).pipe(
-          map(
-            ([isSpeaking, isScreenShareEnabled]) =>
-              ({ ...p, isSpeaking, isScreenShareEnabled }) as Participant,
-          ),
-        );
-      });
+    const scope = testScope();
 
-    const roomEventSelectorSpy = vi
-      .spyOn(ComponentsCore, "roomEventSelector")
-      .mockImplementation((_room, _eventType) => of());
+    const tracksOf = (
+      scope: ObservableScope,
+      participant: Participant,
+    ): Behavior<MockTracks> => {
+      // A microphone and a camera are always published; the screen share
+      // comes and goes
+      const microphone = mockAudioTrack({
+        isActive$: speaking.get(participant) ?? constant(false),
+      });
+      const camera = mockVideoTrack({
+        source: "camera",
+        muted$: scope.behavior(
+          (videoEnabled.get(participant) ?? constant(false)).pipe(
+            map((enabled) => !enabled),
+          ),
+        ),
+      });
+      const screenShare = mockVideoTrack({ source: "screenShare" });
+      return scope.behavior(
+        (sharingScreen.get(participant) ?? constant(false)).pipe(
+          map((sharing) =>
+            sharing ? [microphone, camera, screenShare] : [microphone, camera],
+          ),
+        ),
+      );
+    };
+    const participantOf = (
+      scope: ObservableScope,
+      membership: CallMembership,
+    ): Behavior<Participant | undefined> =>
+      scope.behavior(
+        remoteParticipants$.pipe(
+          map((participants) =>
+            participants.find(
+              (p) => p.identity === membership.rtcBackendIdentity,
+            ),
+          ),
+        ),
+      );
+    const memberOf = (
+      scope: ObservableScope,
+      membership: CallMembership,
+    ): RemoteRTCMember =>
+      mockRTCMember(false, {
+        membership,
+        roomMember: roomMembers.find((m) => m.userId === membership.userId),
+        transportUrl: "http://my-default-service-url.com",
+        tracks$: scope.behavior(
+          participantOf(scope, membership).pipe(
+            switchMap((participant) =>
+              participant === undefined
+                ? of(null)
+                : tracksOf(scope, participant),
+            ),
+          ),
+        ),
+      });
+    const remoteMembers$ = scope.behavior<RemoteRTCMember[]>(
+      rtcMembers$.pipe(
+        map((memberships) =>
+          (memberships as CallMembership[])
+            .filter(
+              (m) =>
+                m.userId !== localRtcMember.userId ||
+                m.deviceId !== localRtcMember.deviceId,
+            )
+            .map((membership) => memberOf(scope, membership)),
+        ),
+      ),
+    );
+    const localMember$ = scope.behavior<LocalRTCMember | null>(
+      rtcMembers$.pipe(
+        map((memberships) =>
+          (memberships as CallMembership[]).some(
+            (m) =>
+              m.userId === localRtcMember.userId &&
+              m.deviceId === localRtcMember.deviceId,
+          )
+            ? mockRTCMember(true, {
+                membership: localRtcMember,
+                roomMember: carol,
+                transportUrl: "http://my-default-service-url.com",
+                tracks$: tracksOf(scope, localParticipant),
+              })
+            : null,
+        ),
+      ),
+    );
+    const rtcParticipation = mockRTCParticipation(scope, {
+      localMember$,
+      remoteMembers$,
+      state$: scope.behavior(
+        connected$.pipe(
+          map((connected): ParticipationState =>
+            connected
+              ? { kind: "connected" }
+              : { kind: "reconnecting", reason: "media" },
+          ),
+        ),
+      ),
+    });
     const muteStates = mockMuteStates();
     const raisedHands$ = new BehaviorSubject<Record<string, RaisedHandInfo>>(
       {},
     );
     const reactions$ = new BehaviorSubject<Record<string, ReactionInfo>>({});
 
-    const livekitRoomFactory = (): LivekitRoom =>
-      mockLivekitRoom({
-        localParticipant,
-        disconnect: async () => Promise.resolve(),
-        setE2EEEnabled: async () => Promise.resolve(),
-      });
-
     const vm = createCallViewModel$(
-      testScope(),
-      rtcSession.asMockedSession(),
-      room,
-      mediaDevices,
-      muteStates,
+      scope,
       {
+        rtcParticipation,
+        matrixRoom: room,
+        client: room.client,
+        mediaDevices,
+        muteStates,
         encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
+        viewSize$,
+        handsRaisedSubject$: raisedHands$,
+        reactionsSubject$: reactions$,
+      },
+      {
         autoLeaveWhenOthersLeft: false,
-        livekitRoomFactory,
-        connectionState$,
-        windowSize$,
-        localTransport: {
-          active$: constant({
-            transport: exampleTransport,
-            sfuConfig: exampleSfuConfig,
-          }),
-          advertised$: constant(exampleTransport),
-        },
-        connectionFactory: {
-          createConnection(
-            scope,
-            transport,
-            ownMembershipIdentity,
-            logger,
-            sfuConfig,
-          ) {
-            return new MockConnection(
-              {
-                scope,
-                transport,
-                ownMembershipIdentity,
-                existingSFUConfig: sfuConfig,
-                client: room.client,
-                roomId: room.roomId,
-                livekitRoomFactory,
-              },
-              logger,
-            );
-          },
-        },
-        matrixRTCMode$: constant(mode),
+        sentCallNotification$: createSentCallNotification$(
+          scope,
+          observeSentCallNotification$(rtcSession.asMockedSession()),
+        ),
         ...options,
       },
-      raisedHands$,
-      reactions$,
-      new BehaviorSubject<ProcessorState>({
-        processor: undefined,
-        supported: undefined,
-        blurEnabled: false,
-      }),
     );
+    void mode;
 
-    onTestFinished(() => {
-      participantsSpy.mockRestore();
-      mediaSpy.mockRestore();
-      eventsSpy.mockRestore();
-      roomEventSelectorSpy.mockRestore();
-    });
-
-    continuation(vm, rtcSession, { raisedHands$: raisedHands$ }, setSyncState);
+    continuation(
+      vm,
+      rtcSession,
+      { raisedHands$, rtcParticipation },
+      setSyncState,
+    );
   };
 }

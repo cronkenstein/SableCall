@@ -6,14 +6,12 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type IWidgetApiRequest } from "matrix-widget-api";
 import { logger } from "matrix-js-sdk/lib/logger";
 import {
   BehaviorSubject,
   combineLatest,
   distinctUntilChanged,
   firstValueFrom,
-  fromEvent,
   map,
   merge,
   Observable,
@@ -25,7 +23,7 @@ import {
 
 import { type MediaDevices, type MediaDevice } from "../state/MediaDevices";
 import { setMicrophoneEnabled$ } from "../controls";
-import { ElementWidgetActions, widget } from "../widget";
+import { type DeviceMuteState, type HostBridge } from "../HostBridge";
 import { type ObservableScope } from "./ObservableScope";
 import { type Behavior, constant } from "./Behavior";
 
@@ -55,6 +53,8 @@ export class MuteState<Label, Selected> {
   public unsetHandler(): void {
     this.handler$.next(defaultHandler);
   }
+
+  private devicesConnectedBefore = false;
 
   private readonly canControlDevices$ = combineLatest([
     this.device.available$,
@@ -89,15 +89,26 @@ export class MuteState<Label, Selected> {
           };
         }
 
-        // Assume the default value only once devices are actually connected
-        let enabled = this.enabledByDefault;
+        // defaultHander = no-op hanlder = "no actual device handler available"
+        const handlerAttached = this.handler$.value !== defaultHandler;
+        const deviceCameBackInCall =
+          handlerAttached && this.devicesConnectedBefore;
+        // Set the flag. A marker, that we reached this code before.
+        this.devicesConnectedBefore = true;
+        const initialWanted = deviceCameBackInCall
+          ? false
+          : this.enabledByDefault;
+        // With a handler attached we start off and let the sync below actually call
+        // the handler, so the switch shows "on" only once the track is really there.
+        // Without one (lobby) enabled = initialWanted -> no call to handler.
+        let enabled = handlerAttached ? false : initialWanted;
         const set$ = new Subject<boolean>();
         const toggle$ = new Subject<void>();
         const syncing$ = new BehaviorSubject(false);
         const desired$ = merge(set$, toggle$.pipe(map(() => !enabled)));
         const enabled$ = new Observable<boolean>((subscriber) => {
           subscriber.next(enabled);
-          let latestDesired = this.enabledByDefault;
+          let latestDesired = initialWanted;
 
           const sync = async (): Promise<void> => {
             if (enabled === latestDesired) {
@@ -123,16 +134,19 @@ export class MuteState<Label, Selected> {
             }
           };
 
+          const startSync = (): void => {
+            syncing$.next(true);
+            sync().catch((err) => {
+              // TODO: better error handling
+              logger.error("MuteState: handler error", err);
+            });
+          };
+
           const s = desired$.subscribe((desired) => {
             latestDesired = desired;
-            if (syncing$.value === false) {
-              syncing$.next(true);
-              sync().catch((err) => {
-                // TODO: better error handling
-                logger.error("MuteState: handler error", err);
-              });
-            }
+            if (syncing$.value === false) startSync();
           });
+          if (enabled !== latestDesired) startSync();
           return (): void => {
             s.unsubscribe();
             syncing$.complete();
@@ -217,12 +231,13 @@ export class MuteStates {
       audioEnabled: boolean;
       videoEnabled: boolean;
     },
+    hostBridge: HostBridge,
   ) {
     // Hosting clients drive push-to-talk / push-to-mute through
     // window.controls.setMicrophoneEnabled. Route it through the same mute
     // state as the in-call microphone button so the published track is truly
-    // muted (and, in widget mode, the DeviceMute sync below reports the
-    // resulting state back to the host).
+    // muted (and the mute-state sync below reports the resulting state back
+    // to the host).
     setMicrophoneEnabled$
       .pipe(withLatestFrom(this.audio.setEnabled$), this.scope.bind())
       .subscribe(([enabled, setAudioEnabled]) => {
@@ -235,57 +250,49 @@ export class MuteStates {
         setAudioEnabled(enabled);
       });
 
-    if (widget !== null) {
-      // Sync our mute states with the hosting client
-      const widgetApiState$ = combineLatest(
-        [this.audio.enabled$, this.video.enabled$],
-        (audio, video) => ({ audio_enabled: audio, video_enabled: video }),
-      );
-      widgetApiState$.pipe(this.scope.bind()).subscribe((state) => {
-        widget!.api.transport
-          .send(ElementWidgetActions.DeviceMute, state)
-          .catch((e) =>
-            logger.warn("Could not send DeviceMute action to widget", e),
-          );
-      });
+    // Keep the host informed of our mute state
+    const muteState$ = combineLatest(
+      [this.audio.enabled$, this.video.enabled$],
+      (audio, video): DeviceMuteState => ({
+        audio_enabled: audio,
+        video_enabled: video,
+      }),
+    );
+    muteState$.pipe(this.scope.bind()).subscribe((state) => {
+      hostBridge
+        .notifyDeviceMute(state)
+        .catch((e) => logger.warn("Could not send mute state to the host", e));
+    });
 
-      // Also sync the hosting client's mute states back with ours
-      const muteActions$ = fromEvent(
-        widget.lazyActions,
-        ElementWidgetActions.DeviceMute,
-      ) as Observable<CustomEvent<IWidgetApiRequest>>;
-      muteActions$
-        .pipe(
-          withLatestFrom(
-            widgetApiState$,
-            this.audio.setEnabled$,
-            this.video.setEnabled$,
-          ),
-          this.scope.bind(),
-        )
-        .subscribe(([ev, state, setAudioEnabled, setVideoEnabled]) => {
-          // First copy the current state into our new state
-          const newState = { ...state };
-          // Update new state if there are any requested changes from the widget
-          // action in `ev.detail.data`.
-          if (
-            ev.detail.data.audio_enabled != null &&
-            typeof ev.detail.data.audio_enabled === "boolean" &&
-            setAudioEnabled !== null
-          ) {
-            newState.audio_enabled = ev.detail.data.audio_enabled;
-            setAudioEnabled(newState.audio_enabled);
-          }
-          if (
-            ev.detail.data.video_enabled != null &&
-            typeof ev.detail.data.video_enabled === "boolean" &&
-            setVideoEnabled !== null
-          ) {
-            newState.video_enabled = ev.detail.data.video_enabled;
-            setVideoEnabled(newState.video_enabled);
-          }
-          widget!.api.transport.reply(ev.detail, newState);
-        });
-    }
+    // And apply the changes the host asks for
+    hostBridge.deviceMute$
+      .pipe(
+        withLatestFrom(
+          muteState$,
+          this.audio.setEnabled$,
+          this.video.setEnabled$,
+        ),
+        this.scope.bind(),
+      )
+      .subscribe(([request, state, setAudioEnabled, setVideoEnabled]) => {
+        // First copy the current state into our new state
+        const newState = { ...state };
+        // Then apply whichever changes the host asked for
+        if (
+          typeof request.data.audio_enabled === "boolean" &&
+          setAudioEnabled !== null
+        ) {
+          newState.audio_enabled = request.data.audio_enabled;
+          setAudioEnabled(newState.audio_enabled);
+        }
+        if (
+          typeof request.data.video_enabled === "boolean" &&
+          setVideoEnabled !== null
+        ) {
+          newState.video_enabled = request.data.video_enabled;
+          setVideoEnabled(newState.video_enabled);
+        }
+        request.reply(newState);
+      });
   }
 }

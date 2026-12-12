@@ -26,21 +26,15 @@ import {
   VolumeOnIcon,
   VolumeOffSolidIcon,
   VolumeOnSolidIcon,
-  VideoCallSolidIcon,
-  VoiceCallSolidIcon,
-  EndCallIcon,
-} from "@vector-im/compound-design-tokens/assets/web/icons";
-import { animated } from "@react-spring/web";
-import { type Observable, map } from "rxjs";
-import { useObservableRef } from "observable-hooks";
-import { useTranslation } from "react-i18next";
-import classNames from "classnames";
-import { type TrackReferenceOrPlaceholder } from "@livekit/components-core";
-import { Menu, MenuItem } from "@vector-im/compound-web";
-import {
   EditIcon,
   PopOutIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { animated } from "@react-spring/web";
+import { BehaviorSubject, type Observable, map } from "rxjs";
+import { useTranslation } from "react-i18next";
+import classNames from "classnames";
+import { type VideoMediaTrack } from "@element-hq/matrixrtc-sdk";
+import { Menu, MenuItem, Text } from "@vector-im/compound-web";
 
 import FullScreenMaximiseIcon from "../icons/FullScreenMaximise.svg?react";
 import FullScreenMinimiseIcon from "../icons/FullScreenMinimise.svg?react";
@@ -78,6 +72,8 @@ import {
   useAnnotationBus,
 } from "../annotations/AnnotationLayer";
 import { type RingingMediaViewModel } from "../state/media/RingingMediaViewModel";
+import { RingingStatus } from "./RingingStatus";
+import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
 
 /**
  * How recently the user must have interacted (wheel, touch, pointer, keys,
@@ -104,19 +100,21 @@ interface SpotlightItemBaseProps {
   displayName: string;
   mxcAvatarUrl: string | undefined;
   showNameTags: boolean;
+  background: "solid" | "transparent";
   focusable: boolean;
   "aria-hidden"?: boolean;
+  setVideoAspectRatio?: (ratio: number) => void;
 }
 
 interface SpotlightMemberMediaItemBaseProps extends SpotlightItemBaseProps {
-  video: TrackReferenceOrPlaceholder | undefined;
+  video: VideoMediaTrack | undefined;
   unencryptedWarning: boolean;
-  focusUrl: string | undefined;
+  transport: Transport | undefined;
 }
 
 interface SpotlightUserMediaItemBaseProps extends SpotlightMemberMediaItemBaseProps {
-  videoFit: "contain" | "cover";
   videoEnabled: boolean;
+  soundWaves: boolean | undefined;
 }
 
 interface SpotlightLocalUserMediaItemProps extends SpotlightUserMediaItemBaseProps {
@@ -162,20 +160,14 @@ const SpotlightUserMediaItem: FC<SpotlightUserMediaItemProps> = ({
   targetHeight,
   ...props
 }) => {
-  const videoFit = useBehavior(vm.videoFit$);
   const videoEnabled = useBehavior(vm.videoEnabled$);
-
-  // Whenever target bounds change, inform the viewModel
-  useEffect(() => {
-    if (targetWidth > 0 && targetHeight > 0) {
-      vm.setTargetDimensions(targetWidth, targetHeight);
-    }
-  }, [targetWidth, targetHeight, vm]);
+  const speaking = useBehavior(vm.speaking$);
 
   const baseProps: SpotlightUserMediaItemBaseProps &
     RefAttributes<HTMLDivElement> = {
-    videoFit,
+    setVideoAspectRatio: vm.setVideoAspectRatio,
     videoEnabled,
+    soundWaves: props.background === "transparent" ? speaking : undefined,
     targetWidth,
     targetHeight,
     ...props,
@@ -200,20 +192,17 @@ const SpotlightScreenShareItem: FC<SpotlightScreenShareItemProps> = ({
   ...props
 }) => {
   const drawingMediaId = useContext(DrawingMediaContext);
-  const shareKey = props.video?.participant.identity;
   return (
     <MediaView
       videoFit="contain"
       mirror={false}
       showPipButton={false}
       overlay={
-        shareKey ? (
-          <AnnotationLayer
-            shareKey={shareKey}
-            drawing={drawingMediaId === vm.id}
-            fit="contain"
-          />
-        ) : undefined
+        <AnnotationLayer
+          shareKey={vm.id}
+          drawing={drawingMediaId === vm.id}
+          fit="contain"
+        />
       }
       {...props}
     />
@@ -243,13 +232,13 @@ const SpotlightMemberMediaItem: FC<SpotlightMemberMediaItemProps> = ({
 }) => {
   const video = useBehavior(vm.video$);
   const unencryptedWarning = useBehavior(vm.unencryptedWarning$);
-  const focusUrl = useBehavior(vm.focusUrl$);
+  const transport = useBehavior(vm.transport$);
 
   const baseProps: SpotlightMemberMediaItemBaseProps &
     RefAttributes<HTMLDivElement> = {
     video: video ?? undefined,
     unencryptedWarning,
-    focusUrl,
+    transport,
     ...props,
   };
 
@@ -264,31 +253,29 @@ const SpotlightMemberMediaItem: FC<SpotlightMemberMediaItemProps> = ({
 
 interface SpotlightRingingMediaItemProps extends SpotlightItemBaseProps {
   vm: RingingMediaViewModel;
+  showStatus: boolean;
 }
 
 const SpotlightRingingMediaItem: FC<SpotlightRingingMediaItemProps> = ({
   vm,
+  showStatus,
   ...props
 }) => {
-  const { t } = useTranslation();
-  const pickupState = useBehavior(vm.pickupState$);
-  const videoEnabled = useBehavior(vm.videoEnabled$);
-
   return (
     <MediaView
       video={undefined}
       unencryptedWarning={false}
       status={
-        pickupState === "ringing"
-          ? {
-              text: t("video_tile.calling"),
-              Icon: videoEnabled ? VideoCallSolidIcon : VoiceCallSolidIcon,
-            }
-          : { text: t("video_tile.call_ended"), Icon: EndCallIcon }
+        showStatus && (
+          <Text as="span" size="md" weight="medium">
+            <RingingStatus vm={vm} />
+          </Text>
+        )
       }
+      avatarStyle="translucent"
       videoEnabled={false}
-      videoFit="cover"
       mirror={false}
+      showPipButton={false}
       {...props}
     />
   );
@@ -306,12 +293,15 @@ interface SpotlightItemProps {
    */
   targetHeight: number;
   showNameTags: boolean;
+  showRingingStatus: boolean;
+  background: "solid" | "transparent";
   focusable: boolean;
   intersectionObserver$: Observable<IntersectionObserver>;
   /**
    * Whether this item should act as a scroll snapping point.
    */
   snap: boolean;
+  className?: string;
   "aria-hidden"?: boolean;
 }
 
@@ -321,9 +311,12 @@ const SpotlightItem: FC<SpotlightItemProps> = ({
   targetWidth,
   targetHeight,
   showNameTags,
+  showRingingStatus,
+  background,
   focusable,
   intersectionObserver$,
   snap,
+  className,
   "aria-hidden": ariaHidden,
 }) => {
   const ourRef = useRef<HTMLDivElement | null>(null);
@@ -350,19 +343,24 @@ const SpotlightItem: FC<SpotlightItemProps> = ({
   const baseProps: SpotlightItemBaseProps & RefAttributes<HTMLDivElement> = {
     ref,
     "data-id": vm.id,
-    className: classNames(styles.item, { [styles.snap]: snap }),
+    className: classNames(className, styles.item, { [styles.snap]: snap }),
     targetWidth,
     targetHeight,
     userId: vm.userId,
     displayName,
     mxcAvatarUrl,
     showNameTags,
+    background,
     focusable,
     "aria-hidden": ariaHidden,
   };
 
   return vm.type === "ringing" ? (
-    <SpotlightRingingMediaItem vm={vm} {...baseProps} />
+    <SpotlightRingingMediaItem
+      vm={vm}
+      showStatus={showRingingStatus}
+      {...baseProps}
+    />
   ) : (
     <SpotlightMemberMediaItem vm={vm} {...baseProps} />
   );
@@ -446,8 +444,13 @@ interface Props {
   targetHeight: number;
   showIndicators: boolean;
   showNameTags: boolean;
+  showRingingStatus: boolean;
   focusable: boolean;
   className?: string;
+  /**
+   * CSS class of the individual spotlight items.
+   */
+  itemClassName?: string;
   style?: ComponentProps<typeof animated.div>["style"];
 }
 
@@ -460,14 +463,27 @@ export const SpotlightTile: FC<Props> = ({
   targetHeight,
   showIndicators,
   showNameTags,
+  showRingingStatus,
   focusable = true,
   className,
+  itemClassName,
   style,
 }) => {
   const { t } = useTranslation();
-  const [ourRef, root$] = useObservableRef<HTMLDivElement | null>(null);
+  const root$ = useInitial(
+    () => new BehaviorSubject<HTMLDivElement | null>(null),
+  );
+  const domRef = useRef<HTMLDivElement | null>(null);
+  const ourRef = useCallback(
+    (root: HTMLDivElement | null) => {
+      domRef.current = root;
+      root$.next(root);
+    },
+    [root$],
+  );
   const ref = useMergedRefs(ourRef, theirRef);
   const maximised = useBehavior(vm.maximised$);
+  const background = useBehavior(vm.background$);
   const media = useBehavior(vm.media$);
   const [visibleId, setVisibleId] = useState<string | undefined>(media[0]?.id);
   const latestMedia = useLatest(media);
@@ -499,12 +515,12 @@ export const SpotlightTile: FC<Props> = ({
   }, [hostFullscreen]);
 
   const onTogglePictureInPicture = useCallback(() => {
-    const video = ourRef.current?.querySelector("video");
+    const video = domRef.current?.querySelector("video");
     if (!video) return;
     void enterPictureInPicture(video).catch(() => {
       // WKWebView may reject PiP until the video has rendered frames.
     });
-  }, [ourRef]);
+  }, []);
 
   // A screen share pops out on its own, without the call: into a window of its
   // own where the host makes one (Windows has no picture in picture), otherwise
@@ -520,7 +536,7 @@ export const SpotlightTile: FC<Props> = ({
       popout.handle.close();
       return;
     }
-    const video = ourRef.current?.querySelector<HTMLVideoElement>(
+    const video = domRef.current?.querySelector<HTMLVideoElement>(
       `[data-id="${CSS.escape(visibleMedia.id)}"] video`,
     );
     if (!video) return;
@@ -530,7 +546,7 @@ export const SpotlightTile: FC<Props> = ({
       });
       return;
     }
-    const track = visibleMedia.video$.value?.publication?.track;
+    const track = visibleMedia.video$.value;
     if (!track) return;
     const mediaId = visibleMedia.id;
     const handle = openScreenSharePopout(
@@ -545,7 +561,7 @@ export const SpotlightTile: FC<Props> = ({
         setPopout((current) => (current?.mediaId === mediaId ? null : current)),
     );
     if (handle) setPopout({ mediaId, handle });
-  }, [visibleMedia, popout, popoutWindow, ourRef, t]);
+  }, [visibleMedia, popout, popoutWindow, t]);
 
   // Follow the popped-out share's track if it is restarted under the same
   // media, and close the pop-out when the share is gone.
@@ -558,9 +574,9 @@ export const SpotlightTile: FC<Props> = ({
       popout.handle.close();
       return;
     }
-    const subscription = poppedMedia.video$.subscribe((trackRef) => {
-      const track = trackRef?.publication?.track;
+    const subscription = poppedMedia.video$.subscribe((track) => {
       if (track) popout.handle.setTrack(track);
+      else popout.handle.close();
     });
     return (): void => subscription.unsubscribe();
   }, [popout, poppedMedia]);
@@ -617,7 +633,7 @@ export const SpotlightTile: FC<Props> = ({
 
   useEffect(() => {
     const onPipChange = (): void => {
-      const video = ourRef.current?.querySelector("video") ?? null;
+      const video = domRef.current?.querySelector("video") ?? null;
       setInPictureInPicture(document.pictureInPictureElement === video);
     };
     document.addEventListener("enterpictureinpicture", onPipChange);
@@ -626,7 +642,7 @@ export const SpotlightTile: FC<Props> = ({
       document.removeEventListener("enterpictureinpicture", onPipChange);
       document.removeEventListener("leavepictureinpicture", onPipChange);
     };
-  }, [ourRef]);
+  }, []);
 
   const [scrollToId, setScrollToId] = useReactiveState<string | null>(
     (prev) =>
@@ -682,7 +698,7 @@ export const SpotlightTile: FC<Props> = ({
                 } else {
                   // A scroll nobody asked for (WebKit re-snap after a layout
                   // change): put the view back on the item the user chose.
-                  ourRef.current
+                  domRef.current
                     ?.querySelector(`[data-id="${CSS.escape(prevId)}"]`)
                     ?.scrollIntoView({
                       behavior: "instant",
@@ -724,6 +740,7 @@ export const SpotlightTile: FC<Props> = ({
       className={classNames(className, styles.tile, {
         [styles.maximised]: maximised,
       })}
+      data-maximised={maximised}
       style={style}
     >
       {canGoBack && (
@@ -750,7 +767,9 @@ export const SpotlightTile: FC<Props> = ({
               vm={vm}
               targetWidth={targetWidth}
               targetHeight={targetHeight}
+              showRingingStatus={showRingingStatus}
               showNameTags={showNameTags}
+              background={background}
               focusable={focusable}
               intersectionObserver$={intersectionObserver$}
               // This is how we get the container to scroll to the right media
@@ -758,6 +777,7 @@ export const SpotlightTile: FC<Props> = ({
               // remove all scroll snap points except for just the one media
               // that we want to bring into view
               snap={scrollToId === null || scrollToId === vm.id}
+              className={itemClassName}
               aria-hidden={(scrollToId ?? visibleId) !== vm.id}
             />
           ))}
