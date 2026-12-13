@@ -939,12 +939,12 @@ export function rtcParticipationOptions(
     },
     mediaQuality: config.media_quality,
     transport: customTransport.value$.value ?? undefined,
-    // TODO(merge-5.5, 2026-12-12): config.livekit.livekit_service_url is inert for SableCall —
-    // transport resolution goes through MSC4143 auto-discovery (homeserver advertises
-    // rtc_transports in m.rtc.member), and each Sable homeserver runs exactly one LiveKit SFU,
-    // so the config value would be the same URL either way. This fallback only fires on a
-    // server misconfiguration where rtc_transports is empty — it is a default, not a fallback.
-    // No action needed for the merge. If ever needed: add
+    // Last-resort transport for when auto-discovery finds nothing (the
+    // TransportAutoDiscovery stages: homeserver rtc_transports endpoint,
+    // .well-known/matrix/client rtc_foci, then this). In the Sable embed the
+    // endpoint stage is refused by the host (matrix-widget-api predates
+    // MSC4515), so the .well-known stage is the live one; this only matters
+    // on a homeserver that advertises neither. If ever needed: add
     // {"livekit": {"livekit_service_url": "..."}} to the widget's config.json.
     fallbackTransport: config.livekit && {
       type: "livekit",
