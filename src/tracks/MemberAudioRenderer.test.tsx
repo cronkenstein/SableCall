@@ -89,6 +89,45 @@ test("plays the microphone and the screen share audio, and nothing else", () => 
   expect(unknownAudio.attach).not.toHaveBeenCalled();
 });
 
+test("hard-mutes the element while the app has silenced the track", () => {
+  const playbackMuted$ = new BehaviorSubject<boolean>(false);
+  const screenShareAudio = mockAudioTrack({
+    id: "share-audio",
+    source: "screenShareAudio",
+    playbackMuted$,
+  });
+  const { getByTestId } = renderMembers([
+    {
+      id: "alice",
+      tracks$: new BehaviorSubject<MockTracks>([screenShareAudio]),
+    },
+  ]);
+  const element = getByTestId("audio") as HTMLAudioElement;
+  expect(element.muted).toBe(false);
+
+  act(() => playbackMuted$.next(true));
+  expect(element.muted).toBe(true);
+
+  act(() => playbackMuted$.next(false));
+  expect(element.muted).toBe(false);
+});
+
+test("mutes the element while the call is muted, even a playing track", () => {
+  const microphone = mockAudioTrack({ id: "mic" });
+  const rtcMembers: RemoteRTCMember[] = [
+    mockRTCMember(false, {
+      membership: mockRtcMembership("@alice:example.org", "DEVICE"),
+      tracks$: new BehaviorSubject<MockTracks>([microphone]),
+    }),
+  ];
+  const { getByTestId } = render(
+    <MediaDevicesContext.Provider value={mockMediaDevices({})}>
+      <MemberAudioRenderer members={rtcMembers} muted />
+    </MediaDevicesContext.Provider>,
+  );
+  expect((getByTestId("audio") as HTMLAudioElement).muted).toBe(true);
+});
+
 test("starts playing once the member's tracks arrive", () => {
   const tracks$ = new BehaviorSubject<MockTracks>(null);
   const { queryAllByTestId } = renderMembers([{ id: "alice", tracks$ }]);

@@ -173,9 +173,7 @@ test("Screen share volume UI is hidden when screen share has no audio", async ()
   ).not.toBeInTheDocument();
 });
 
-function renderScreenShareTile(
-  vm: RemoteScreenShareViewModel,
-): void {
+function renderScreenShareTile(vm: RemoteScreenShareViewModel): void {
   render(
     <TooltipProvider>
       <SpotlightTile

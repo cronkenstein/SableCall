@@ -334,6 +334,7 @@ export function mockMediaTrack(
     stats$: () => constant(undefined),
     isActive$: constant(false),
     audioLevel$: constant(0),
+    playbackMuted$: constant(false),
     attach: vi.fn(),
     detach: vi.fn(),
     setAudioContext: vi.fn(),

@@ -97,6 +97,7 @@ function mockAudioTrack(): AudioMediaTrack {
     stats$: () => constant(undefined),
     isActive$: constant(false),
     audioLevel$: constant(0),
+    playbackMuted$: constant(false),
     attach: (): void => undefined,
     detach: (): void => undefined,
     setAudioContext: (): void => undefined,
@@ -204,12 +205,18 @@ export const HiddenByDefault: Story = {
     await expect(
       canvas.queryByTestId("spotlight_screen_share_blurred"),
     ).toBeNull();
-    await expect(canvas.getByRole("button", { name: /volume/i })).toBeInTheDocument();
-    await expect(canvas.getByTestId("spotlight_screen_share_hide")).toBeInTheDocument();
+    await expect(
+      canvas.getByRole("button", { name: /volume/i }),
+    ).toBeInTheDocument();
+    await expect(
+      canvas.getByTestId("spotlight_screen_share_hide"),
+    ).toBeInTheDocument();
 
     // And hiding it again takes it back to the blurred box.
     await userEvent.click(canvas.getByTestId("spotlight_screen_share_hide"));
-    await expect(canvas.getByTestId("spotlight_screen_share_blurred")).toBeVisible();
+    await expect(
+      canvas.getByTestId("spotlight_screen_share_blurred"),
+    ).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /volume/i })).toBeNull();
   },
 };
@@ -227,8 +234,12 @@ export const Activated: Story = {
     await expect(
       canvas.queryByTestId("spotlight_screen_share_blurred"),
     ).toBeNull();
-    await expect(canvas.getByRole("button", { name: /volume/i })).toBeInTheDocument();
-    await expect(canvas.getByTestId("spotlight_screen_share_hide")).toBeInTheDocument();
+    await expect(
+      canvas.getByRole("button", { name: /volume/i }),
+    ).toBeInTheDocument();
+    await expect(
+      canvas.getByTestId("spotlight_screen_share_hide"),
+    ).toBeInTheDocument();
   },
 };
 
@@ -244,9 +255,7 @@ export const ActivatedWithoutAudio: Story = {
     const canvas = within(canvasElement);
     // Without an audio track there is no volume control, but the share can
     // still be hidden again.
-    await expect(
-      canvas.queryByRole("button", { name: /volume/i }),
-    ).toBeNull();
+    await expect(canvas.queryByRole("button", { name: /volume/i })).toBeNull();
     await expect(
       canvas.getByTestId("spotlight_screen_share_hide"),
     ).toBeInTheDocument();

@@ -1161,6 +1161,22 @@ export class NativeScreenShareManager {
     }
     if (session.audioTrack) {
       const stereo = (payload.channels > 0 ? payload.channels : 2) >= 2;
+      // Synthetic (createMediaStreamDestination) tracks carry no capture
+      // constraints, so the WebRTC engine's APM (noise suppression, echo
+      // cancellation, auto gain) may still be applied at send time. Shared
+      // media is music and video soundtracks — speech processing smears
+      // broadband content and suppresses quiet passages. Explicitly disable
+      // the chain on the track; engines that honour applyConstraints on
+      // synthetic tracks (WKWebView) respect it, others treat it as a no-op.
+      try {
+        await session.audioTrack.applyConstraints({
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+        });
+      } catch {
+        // Not all engines support applyConstraints on non-capture tracks.
+      }
       await participant.publishTrack(session.audioTrack, {
         source: Track.Source.ScreenShareAudio,
         dtx: false,

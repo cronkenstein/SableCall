@@ -411,6 +411,7 @@ class CapturedTrack {
         kind: "audio",
         isActive$: constant(false),
         audioLevel$: constant(0),
+        playbackMuted$: constant(false),
         setAudioContext: () => {},
         setVolume: () => {},
         // The microphone processor (RNNoise / voice changer) runs on the

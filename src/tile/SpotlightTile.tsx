@@ -527,9 +527,7 @@ interface RemoteScreenShareTopControlsProps {
   focusable: boolean;
 }
 
-const RemoteScreenShareTopControls: FC<
-  RemoteScreenShareTopControlsProps
-> = ({
+const RemoteScreenShareTopControls: FC<RemoteScreenShareTopControlsProps> = ({
   vm,
   showPopout,
   showDraw,
@@ -936,57 +934,63 @@ export const SpotlightTile: FC<Props> = ({
         (showPopoutButton || showDrawButton) && (
           <div className={styles.topRightButtons}>
             {visibleMedia.local ? (
-            <>
-              {showDrawButton && (
-                <button
-                  type="button"
-                  className={classNames(styles.expand)}
-                  aria-label={
-                    drawing
-                      ? t("video_tile.annotate_stop", "Stop drawing")
-                      : t("video_tile.annotate", "Draw on the screen")
-                  }
-                  aria-pressed={drawing}
-                  data-enabled={drawing || undefined}
-                  onClick={onToggleDrawing}
-                  tabIndex={focusable ? undefined : -1}
-                  data-testid="spotlight_draw"
-                >
-                  <EditIcon aria-hidden width={20} height={20} />
-                </button>
-              )}
-              {showPopoutButton && (
-                <button
-                  type="button"
-                  className={classNames(styles.expand)}
-                  aria-label={
-                    poppedOut
-                      ? t("video_tile.screen_share_popin", "Put the screen back")
-                      : t("video_tile.screen_share_popout", "Pop out the screen")
-                  }
-                  aria-pressed={poppedOut}
-                  onClick={onTogglePopout}
-                  tabIndex={focusable ? undefined : -1}
-                  data-testid="spotlight_popout"
-                >
-                  <PopOutIcon aria-hidden width={20} height={20} />
-                </button>
-              )}
-            </>
-          ) : (
-            <RemoteScreenShareTopControls
-              vm={visibleMedia}
-              showPopout={showPopoutButton}
-              showDraw={showDrawButton}
-              drawing={drawing}
-              poppedOut={poppedOut}
-              onToggleDrawing={onToggleDrawing}
-              onTogglePopout={onTogglePopout}
-              focusable={focusable}
-            />
-          )}
-        </div>
-      )}
+              <>
+                {showDrawButton && (
+                  <button
+                    type="button"
+                    className={classNames(styles.expand)}
+                    aria-label={
+                      drawing
+                        ? t("video_tile.annotate_stop", "Stop drawing")
+                        : t("video_tile.annotate", "Draw on the screen")
+                    }
+                    aria-pressed={drawing}
+                    data-enabled={drawing || undefined}
+                    onClick={onToggleDrawing}
+                    tabIndex={focusable ? undefined : -1}
+                    data-testid="spotlight_draw"
+                  >
+                    <EditIcon aria-hidden width={20} height={20} />
+                  </button>
+                )}
+                {showPopoutButton && (
+                  <button
+                    type="button"
+                    className={classNames(styles.expand)}
+                    aria-label={
+                      poppedOut
+                        ? t(
+                            "video_tile.screen_share_popin",
+                            "Put the screen back",
+                          )
+                        : t(
+                            "video_tile.screen_share_popout",
+                            "Pop out the screen",
+                          )
+                    }
+                    aria-pressed={poppedOut}
+                    onClick={onTogglePopout}
+                    tabIndex={focusable ? undefined : -1}
+                    data-testid="spotlight_popout"
+                  >
+                    <PopOutIcon aria-hidden width={20} height={20} />
+                  </button>
+                )}
+              </>
+            ) : (
+              <RemoteScreenShareTopControls
+                vm={visibleMedia}
+                showPopout={showPopoutButton}
+                showDraw={showDrawButton}
+                drawing={drawing}
+                poppedOut={poppedOut}
+                onToggleDrawing={onToggleDrawing}
+                onTogglePopout={onTogglePopout}
+                focusable={focusable}
+              />
+            )}
+          </div>
+        )}
 
       {showPipButton && (
         <div className={styles.topRightButtons}>

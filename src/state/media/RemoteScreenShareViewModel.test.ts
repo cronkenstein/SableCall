@@ -15,7 +15,11 @@ import {
 
 describe("createRemoteScreenShare", () => {
   const inputs = () =>
-    mockRemoteScreenShare(mockRtcMembership("@alice:example.org", "AAAA"), {}, []);
+    mockRemoteScreenShare(
+      mockRtcMembership("@alice:example.org", "AAAA"),
+      {},
+      [],
+    );
 
   it("is hidden by default", () => {
     const vm = inputs();

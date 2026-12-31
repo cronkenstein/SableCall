@@ -149,6 +149,9 @@ const TrackAudio: FC<{
   muted?: boolean;
   plugins: AudioPlugins;
 }> = ({ track, muted, plugins }) => {
+  // A zero playback volume (a hidden screen share) is a hard mute, since the
+  // engines we ship in do not treat element.volume = 0 as a reliable gate.
+  const playbackMuted = useBehavior(track.playbackMuted$);
   const [element, setElement] = useState<HTMLAudioElement | null>(null);
   useEffect(() => {
     track.setAudioContext(plugins.context, plugins.nodes);
@@ -159,7 +162,13 @@ const TrackAudio: FC<{
     controls.setPlaybackStarted();
     return (): void => track.detach(element);
   }, [track, element]);
-  // A live microphone has no captions to offer
-  // eslint-disable-next-line jsx-a11y/media-has-caption
-  return <audio ref={setElement} muted={muted} data-testid="audio" />;
+  return (
+    // A live microphone has no captions to offer
+    // eslint-disable-next-line jsx-a11y/media-has-caption
+    <audio
+      ref={setElement}
+      muted={muted || playbackMuted}
+      data-testid="audio"
+    />
+  );
 };

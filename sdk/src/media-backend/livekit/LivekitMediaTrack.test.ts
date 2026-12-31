@@ -122,6 +122,23 @@ describe("createLivekitMediaTrack", () => {
     expect(publication.track!.setVolume).toHaveBeenCalledWith(0.5);
   });
 
+  it("exposes a hard-mute signal while the application has the volume at zero", () => {
+    const { participant, publication, room } = fakes({
+      kind: Track.Kind.Audio,
+    });
+    const track = createLivekitMediaTrack(
+      scope,
+      participant,
+      publication as unknown as TrackPublication,
+      room,
+    ) as AudioMediaTrack;
+    expect(track.playbackMuted$.value).toBe(false);
+    track.setVolume(0);
+    expect(track.playbackMuted$.value).toBe(true);
+    track.setVolume(0.5);
+    expect(track.playbackMuted$.value).toBe(false);
+  });
+
   it("is active while the member speaks and the track is not muted", () => {
     const { participant, publication, room, emitter } = fakes({
       kind: Track.Kind.Audio,

@@ -147,6 +147,13 @@ export interface AudioMediaTrack extends MediaTrack {
    * an active track may briefly sit at 0.
    */
   audioLevel$: Behavior<number>;
+  /**
+   * The application has set this track's playback volume to zero — a hidden
+   * screen share, a muted slider. Distinct from `muted$`, the publisher's
+   * mute: the element playing the track hard-mutes while this is set, since
+   * a zero volume alone is not a reliable gate in every engine.
+   */
+  playbackMuted$: Behavior<boolean>;
   /** Route playback through Web Audio, for earpiece pan and gain. Undefined resets. */
   setAudioContext(ctx: AudioContext | undefined, plugins?: AudioNode[]): void;
   setVolume(volume: number): void;
@@ -170,8 +177,7 @@ export interface LocalMediaTrack {
   setDevice(deviceId: string): Promise<void>;
 }
 
-export interface LocalAudioMediaTrack
-  extends AudioMediaTrack, LocalMediaTrack {
+export interface LocalAudioMediaTrack extends AudioMediaTrack, LocalMediaTrack {
   /**
    * Noise suppression, a voice changer and the like; undefined removes the
    * processor. Setting the instance that is already running is a no-op, so

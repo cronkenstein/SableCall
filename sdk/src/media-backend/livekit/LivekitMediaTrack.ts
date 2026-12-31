@@ -27,6 +27,7 @@ import {
   type TrackPublication,
 } from "livekit-client";
 import {
+  BehaviorSubject,
   combineLatest,
   distinctUntilChanged,
   fromEvent,
@@ -89,11 +90,12 @@ export function createLivekitMediaTrack(
   const attached = new Set<HTMLMediaElement>();
   let audioContext: AudioContext | undefined;
   let audioPlugins: AudioNode[] = [];
-  let volume: number | undefined;
+  const volume$ = new BehaviorSubject<number | undefined>(undefined);
   const applyAudioSettings = (track: Track | undefined): void => {
     if (!(track instanceof RemoteAudioTrack)) return;
     track.setAudioContext(audioContext);
     track.setWebAudioPlugins(audioPlugins);
+    const volume = volume$.value;
     if (volume !== undefined) track.setVolume(volume);
   };
 
@@ -168,6 +170,10 @@ export function createLivekitMediaTrack(
           (level, muted) => (muted ? 0 : level),
         ),
       ),
+      playbackMuted$: scope.behavior(
+        volume$.pipe(map((volume) => volume === 0)),
+        false,
+      ),
       setAudioContext: (ctx, plugins = []) => {
         audioContext = ctx;
         audioPlugins = plugins;
@@ -175,7 +181,7 @@ export function createLivekitMediaTrack(
       },
       setVolume: (v) => {
         // Our own audio is never played back, so there is nothing to scale
-        volume = v;
+        volume$.next(v);
         applyAudioSettings(current);
       },
     };
