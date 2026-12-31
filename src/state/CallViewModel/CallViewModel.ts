@@ -63,9 +63,15 @@ import { logger as rootLogger } from "matrix-js-sdk/lib/logger";
 import { createToggle$ } from "../../utils/observable";
 import {
   duplicateTiles,
+  noiseSuppressionSetting,
   playReactionsSound,
+  rnnoiseNoiseSuppression,
+  rnnoiseNoiseSuppressionPreset,
   showReactions,
+  voiceEffect,
 } from "../../settings/settings";
+import { shouldEnableNativeNoiseSuppression } from "../../audio/noiseSuppressionPolicy";
+import { supportsRNNoiseProcessor } from "../../audio/RNNoiseProcessor";
 import { isFirefox, platform } from "../../Platform";
 import { setPipEnabled$ } from "../../controls";
 import { TileStore } from "../TileStore";
@@ -85,6 +91,7 @@ import { type MediaDevices } from "../MediaDevices";
 import { type MuteStates } from "../MuteStates";
 import {
   followDevice,
+  followMicrophoneProcessor,
   followMuteState,
   followProcessor,
   type TrackSupply,
@@ -159,7 +166,16 @@ export function publishRequest(
     ? {
         source,
         deviceId: mediaDevices.audioInput.selected$.value?.id,
-        capture: capture.audio,
+        capture: {
+          ...capture.audio,
+          // Native suppression off while RNNoise runs, or it is applied
+          // twice; the room keeps this for its re-captures too
+          noiseSuppression: shouldEnableNativeNoiseSuppression({
+            urlNoiseSuppression: noiseSuppressionSetting.getValue(),
+            rnnoiseEnabled: rnnoiseNoiseSuppression.getValue(),
+            rnnoiseSupported: supportsRNNoiseProcessor(),
+          }),
+        },
       }
     : {
         source,
@@ -616,6 +632,47 @@ export function createCallViewModel$(
     logger,
   );
   followDevice(scope, camera$, mediaDevices.videoInput, "camera", logger);
+
+  // The microphone processor (RNNoise + the voice changer) is applied to the
+  // published track, like the camera's background processor: once the track
+  // exists it is attached, reconfigured in place when either setting changes,
+  // and LiveKit re-runs it on every track restart (mute/unmute, device
+  // switch, reconnect). The capture-side noiseSuppression constraint is set
+  // in the publish request, so it is correct from the first frame.
+  const micProcessorConfig$ = scope.behavior(
+    combineLatest([
+      voiceEffect.value$,
+      rnnoiseNoiseSuppression.value$,
+      rnnoiseNoiseSuppressionPreset.value$,
+    ]).pipe(
+      scope.bind(),
+      map(([voice, rnnoiseEnabled, rnnoisePreset]) =>
+        // The processor needs the same Web Audio worklets RNNoise uses; when
+        // they are unsupported the whole chain is off (as the old Publisher
+        // did, which then ran the voice changer without RNNoise at all).
+        supportsRNNoiseProcessor()
+          ? { denoise: rnnoiseEnabled ? rnnoisePreset : null, voice }
+          : { denoise: null, voice: "off" as const },
+      ),
+    ),
+  );
+  followMicrophoneProcessor(
+    scope,
+    microphone$,
+    micProcessorConfig$,
+    (config) => {
+      if (config.denoise !== null && rnnoiseNoiseSuppression.getValue()) {
+        logger.warn(
+          "Disabling RNNoise setting after processor setup failure",
+        );
+        rnnoiseNoiseSuppression.setValue(false);
+      } else if (config.voice !== "off" && voiceEffect.getValue() !== "off") {
+        logger.warn("Turning the voice changer off after it failed to start");
+        voiceEffect.setValue("off");
+      }
+    },
+    logger,
+  );
 
   // A camera wanted at the join was left out of it while the processor was
   // prepared (see initialPublishRequests), and is published once that is known

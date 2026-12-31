@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import {
   type Behavior,
+  type LocalAudioMediaTrack,
   type LocalMediaTrack,
   type LocalVideoMediaTrack,
   type ObservableScope,
@@ -15,6 +16,11 @@ import {
 import { type Logger } from "matrix-js-sdk/lib/logger";
 import { combineLatest } from "rxjs";
 
+import {
+  MicrophoneProcessor,
+  microphoneProcessorWanted,
+  type MicrophoneProcessorConfig,
+} from "../audio/MicrophoneProcessor";
 import { type MediaDevice } from "./MediaDevices";
 import { type Handler } from "./MuteStates";
 
@@ -116,4 +122,65 @@ export function followProcessor(
         }) ?? Promise.resolve();
     });
   return async () => attached;
+}
+
+/**
+ * Keeps the microphone's processor in step with its settings: a track that
+ * appears takes whatever the settings want, a change of setting reconfigures
+ * the running processor in place, and a track that goes takes its processor
+ * with it (LiveKit destroys it with the stopped track). Attaching is queued,
+ * so a setting changed while the build is running is not lost.
+ *
+ * @param onAttachFailure - Rolled back where the processor could not be set
+ *   on: the settings that asked for it are turned off, as the user sees them.
+ */
+export function followMicrophoneProcessor(
+  scope: ObservableScope,
+  microphone$: Behavior<LocalAudioMediaTrack | undefined>,
+  config$: Behavior<MicrophoneProcessorConfig>,
+  onAttachFailure: (config: MicrophoneProcessorConfig) => void,
+  logger: Logger,
+): void {
+  let active: MicrophoneProcessor | undefined;
+  let activeOn: LocalAudioMediaTrack | undefined;
+  let operation = Promise.resolve();
+  combineLatest([microphone$, config$])
+    .pipe(scope.bind())
+    .subscribe(([track, config]) => {
+      // A new track (or none) means the last processor is gone: LiveKit
+      // destroys it with the stopped track, so it is not reconfigured
+      if (track !== activeOn) {
+        active = undefined;
+        activeOn = track;
+      }
+      if (track === undefined) return;
+      operation = operation.then(async () => {
+        if (track !== activeOn) return;
+        if (!microphoneProcessorWanted(config)) {
+          if (active) {
+            active = undefined;
+            await track.setProcessor(undefined);
+          }
+          return;
+        }
+        if (active) {
+          const current = active.getConfig();
+          if (
+            current.denoise === config.denoise &&
+            current.voice === config.voice
+          )
+            return;
+          await active.configure(config);
+          return;
+        }
+        const processor = new MicrophoneProcessor(config);
+        try {
+          await track.setProcessor(processor);
+          active = processor;
+        } catch (e) {
+          logger.error("Failed to set the microphone processor", e);
+          onAttachFailure(config);
+        }
+      });
+    });
 }
