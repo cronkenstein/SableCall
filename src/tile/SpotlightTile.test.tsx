@@ -27,6 +27,7 @@ import {
   createRingingMedia,
   type RingingMediaViewModel,
 } from "../state/media/RingingMediaViewModel";
+import { type RemoteScreenShareViewModel } from "../state/media/RemoteScreenShareViewModel";
 
 global.IntersectionObserver = class MockIntersectionObserver {
   public observe(): void {}
@@ -100,6 +101,7 @@ test("Screen share volume UI is shown when screen share has audio", async () => 
     {},
     [],
   );
+  vm.setActivated(true);
 
   vi.spyOn(vm, "audioEnabled$", "get").mockReturnValue(constant(true));
 
@@ -138,6 +140,7 @@ test("Screen share volume UI is hidden when screen share has no audio", async ()
     {},
     [],
   );
+  vm.setActivated(true);
 
   vi.spyOn(vm, "audioEnabled$", "get").mockReturnValue(constant(false));
 
@@ -168,6 +171,74 @@ test("Screen share volume UI is hidden when screen share has no audio", async ()
   expect(
     screen.queryByRole("button", { name: /volume/i }),
   ).not.toBeInTheDocument();
+});
+
+function renderScreenShareTile(
+  vm: RemoteScreenShareViewModel,
+): void {
+  render(
+    <TooltipProvider>
+      <SpotlightTile
+        vm={
+          new SpotlightTileViewModel(
+            constant([vm]),
+            constant(false),
+            constant("solid"),
+          )
+        }
+        targetWidth={300}
+        targetHeight={200}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+        showIndicators
+        showNameTags
+        showRingingStatus
+        focusable
+      />
+    </TooltipProvider>,
+  );
+}
+
+test("A remote screen share is hidden by default and activates on tap", async () => {
+  const vm = mockRemoteScreenShare(
+    mockRtcMembership("@alice:example.org", "AAAA"),
+    {},
+    [],
+  );
+  vi.spyOn(vm, "audioEnabled$", "get").mockReturnValue(constant(true));
+  renderScreenShareTile(vm);
+
+  // Hidden: a blurred, tappable box with no controls of its own
+  const hidden = screen.getByTestId("spotlight_screen_share_blurred");
+  expect(hidden).toBeVisible();
+  expect(screen.queryByRole("button", { name: /volume/i })).toBeNull();
+  expect(screen.queryByTestId("spotlight_screen_share_hide")).toBeNull();
+
+  // Tapping it activates the share
+  const user = userEvent.setup();
+  await user.click(hidden);
+  expect(screen.queryByTestId("spotlight_screen_share_blurred")).toBeNull();
+  expect(screen.getByRole("button", { name: /volume/i })).toBeInTheDocument();
+  expect(screen.getByTestId("spotlight_screen_share_hide")).toBeInTheDocument();
+});
+
+test("An activated remote screen share can be hidden again", async () => {
+  const vm = mockRemoteScreenShare(
+    mockRtcMembership("@alice:example.org", "AAAA"),
+    {},
+    [],
+  );
+  vi.spyOn(vm, "audioEnabled$", "get").mockReturnValue(constant(true));
+  vm.setActivated(true);
+  renderScreenShareTile(vm);
+
+  const user = userEvent.setup();
+  await user.click(screen.getByTestId("spotlight_screen_share_hide"));
+
+  // Back to the hidden state: blurred box, no controls
+  expect(screen.getByTestId("spotlight_screen_share_blurred")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /volume/i })).toBeNull();
+  expect(screen.queryByTestId("spotlight_screen_share_hide")).toBeNull();
 });
 
 test("SpotlightTile displays ringing media", async () => {

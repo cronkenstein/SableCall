@@ -85,6 +85,8 @@ test("control a participant's screen share volume", () => {
   const vm = mockRemoteScreenShare(rtcMembership, {}, [
     mockAudioTrack({ source: "screenShareAudio", setVolume }),
   ]);
+  // A remote share is hidden (and muted) until the viewer activates it.
+  vm.setActivated(true);
   withTestScheduler(({ expectObservable, schedule }) => {
     schedule("-ab---c---d|", {
       a() {

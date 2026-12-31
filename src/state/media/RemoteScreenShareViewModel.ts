@@ -11,7 +11,7 @@ import {
   type ObservableScope,
   trackBySource$,
 } from "@element-hq/matrixrtc-sdk";
-import { map } from "rxjs";
+import { BehaviorSubject, map } from "rxjs";
 
 import {
   type BaseScreenShareInputs,
@@ -31,6 +31,12 @@ export interface RemoteScreenShareViewModel
    * Whether this screen share should be considered to have an audio track.
    */
   audioEnabled$: Behavior<boolean>;
+  /**
+   * Whether the viewer has activated this share. A remote share is hidden by
+   * default: shown as a blurred, muted box until the viewer taps it.
+   */
+  activated$: Behavior<boolean>;
+  setActivated: (enabled: boolean) => void;
 }
 
 export interface RemoteScreenShareInputs extends BaseScreenShareInputs {
@@ -46,10 +52,15 @@ export function createRemoteScreenShare(
     inputs.member.tracks$,
     "screenShareAudio",
   );
+  // A remote share is hidden until the viewer activates it: a blurred box
+  // with no sound. The viewer's chosen volume is kept while hidden so that
+  // activating it restores exactly what they had set.
+  const activated$ = new BehaviorSubject<boolean>(false);
   return {
     ...createBaseScreenShare(scope, inputs),
     ...createVolumeControls(scope, {
       pretendToBeDisconnected$,
+      disabled$: activated$.pipe(map((enabled) => !enabled)),
       // Half volume to begin with. Whoever is sharing cannot hear what their
       // share sounds like to everyone else, so at full volume the listener
       // finds out the hard way; turning it up is a choice, being deafened is
@@ -68,5 +79,9 @@ export function createRemoteScreenShare(
     audioEnabled$: scope.behavior(
       audio$.pipe(map((track) => track !== undefined)),
     ),
+    activated$,
+    setActivated: (enabled: boolean): void => {
+      activated$.next(enabled);
+    },
   };
 }

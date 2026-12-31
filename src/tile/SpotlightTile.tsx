@@ -9,6 +9,7 @@ import {
   type ComponentProps,
   createContext,
   type FC,
+  type KeyboardEvent as ReactKeyboardEvent,
   type Ref,
   type RefAttributes,
   useCallback,
@@ -28,6 +29,7 @@ import {
   VolumeOnSolidIcon,
   EditIcon,
   PopOutIcon,
+  VisibilityOffIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 import { animated } from "@react-spring/web";
 import { BehaviorSubject, type Observable, map } from "rxjs";
@@ -185,6 +187,11 @@ SpotlightUserMediaItem.displayName = "SpotlightUserMediaItem";
 interface SpotlightScreenShareItemProps extends SpotlightMemberMediaItemBaseProps {
   vm: ScreenShareViewModel;
   videoEnabled: boolean;
+  /**
+   * Hide the share's content behind a blur until the viewer activates it
+   * (remote shares only).
+   */
+  blurred?: boolean;
 }
 
 const SpotlightScreenShareItem: FC<SpotlightScreenShareItemProps> = ({
@@ -216,9 +223,39 @@ interface SpotlightRemoteScreenShareItemProps extends SpotlightMemberMediaItemBa
 const SpotlightRemoteScreenShareItem: FC<
   SpotlightRemoteScreenShareItemProps
 > = ({ vm, ...props }) => {
+  const { t } = useTranslation();
   const videoEnabled = useBehavior(vm.videoEnabled$);
+  const activated = useBehavior(vm.activated$);
+  const onActivate = useCallback(() => vm.setActivated(true), [vm]);
+  const onActivateKeydown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onActivate();
+      }
+    },
+    [onActivate],
+  );
   return (
-    <SpotlightScreenShareItem vm={vm} videoEnabled={videoEnabled} {...props} />
+    <SpotlightScreenShareItem
+      vm={vm}
+      videoEnabled={videoEnabled}
+      blurred={!activated}
+      {...(activated
+        ? {}
+        : {
+            role: "button",
+            tabIndex: 0,
+            onClick: onActivate,
+            onKeyDown: onActivateKeydown,
+            "aria-label": t(
+              "video_tile.screen_share_activate",
+              "Activate the screen share",
+            ),
+            "data-testid": "spotlight_screen_share_blurred",
+          })}
+      {...props}
+    />
   );
 };
 
@@ -432,6 +469,117 @@ const ScreenShareVolumeButton: FC<ScreenShareVolumeButtonProps> = ({ vm }) => {
         </MenuItem>
       </Menu>
     )
+  );
+};
+
+/**
+ * The controls for a remote screen share the viewer has activated: the volume
+ * control plus a toggle to hide it again. While the share is hidden these
+ * stay out of the way — the blurred box itself is the tap target to activate
+ * it.
+ */
+interface RemoteScreenShareControlsProps {
+  vm: RemoteScreenShareViewModel;
+  focusable: boolean;
+  onHidden: () => void;
+}
+
+const RemoteScreenShareControls: FC<RemoteScreenShareControlsProps> = ({
+  vm,
+  focusable,
+  onHidden,
+}) => {
+  const { t } = useTranslation();
+  const activated = useBehavior(vm.activated$);
+  if (!activated) return null;
+  return (
+    <>
+      <ScreenShareVolumeButton vm={vm} />
+      <button
+        type="button"
+        className={classNames(styles.expand)}
+        aria-label={t("video_tile.screen_share_hide", "Hide the screen share")}
+        onClick={() => {
+          vm.setActivated(false);
+          onHidden();
+        }}
+        tabIndex={focusable ? undefined : -1}
+        data-testid="spotlight_screen_share_hide"
+      >
+        <VisibilityOffIcon aria-hidden width={20} height={20} />
+      </button>
+    </>
+  );
+};
+
+/**
+ * The top-right draw and pop-out controls for an activated remote screen
+ * share; a hidden share has nothing to draw on or pop out.
+ */
+interface RemoteScreenShareTopControlsProps {
+  vm: RemoteScreenShareViewModel;
+  showPopout: boolean;
+  showDraw: boolean;
+  drawing: boolean;
+  poppedOut: boolean;
+  onToggleDrawing: () => void;
+  onTogglePopout: () => void;
+  focusable: boolean;
+}
+
+const RemoteScreenShareTopControls: FC<
+  RemoteScreenShareTopControlsProps
+> = ({
+  vm,
+  showPopout,
+  showDraw,
+  drawing,
+  poppedOut,
+  onToggleDrawing,
+  onTogglePopout,
+  focusable,
+}) => {
+  const { t } = useTranslation();
+  const activated = useBehavior(vm.activated$);
+  if (!activated) return null;
+  return (
+    <>
+      {showDraw && (
+        <button
+          type="button"
+          className={classNames(styles.expand)}
+          aria-label={
+            drawing
+              ? t("video_tile.annotate_stop", "Stop drawing")
+              : t("video_tile.annotate", "Draw on the screen")
+          }
+          aria-pressed={drawing}
+          data-enabled={drawing || undefined}
+          onClick={onToggleDrawing}
+          tabIndex={focusable ? undefined : -1}
+          data-testid="spotlight_draw"
+        >
+          <EditIcon aria-hidden width={20} height={20} />
+        </button>
+      )}
+      {showPopout && (
+        <button
+          type="button"
+          className={classNames(styles.expand)}
+          aria-label={
+            poppedOut
+              ? t("video_tile.screen_share_popin", "Put the screen back")
+              : t("video_tile.screen_share_popout", "Pop out the screen")
+          }
+          aria-pressed={poppedOut}
+          onClick={onTogglePopout}
+          tabIndex={focusable ? undefined : -1}
+          data-testid="spotlight_popout"
+        >
+          <PopOutIcon aria-hidden width={20} height={20} />
+        </button>
+      )}
+    </>
   );
 };
 
@@ -784,42 +932,58 @@ export const SpotlightTile: FC<Props> = ({
         </div>
       </DrawingMediaContext.Provider>
 
-      {(showPopoutButton || showDrawButton) && (
-        <div className={styles.topRightButtons}>
-          {showDrawButton && (
-            <button
-              type="button"
-              className={classNames(styles.expand)}
-              aria-label={
-                drawing
-                  ? t("video_tile.annotate_stop", "Stop drawing")
-                  : t("video_tile.annotate", "Draw on the screen")
-              }
-              aria-pressed={drawing}
-              data-enabled={drawing || undefined}
-              onClick={onToggleDrawing}
-              tabIndex={focusable ? undefined : -1}
-              data-testid="spotlight_draw"
-            >
-              <EditIcon aria-hidden width={20} height={20} />
-            </button>
-          )}
-          {showPopoutButton && (
-            <button
-              type="button"
-              className={classNames(styles.expand)}
-              aria-label={
-                poppedOut
-                  ? t("video_tile.screen_share_popin", "Put the screen back")
-                  : t("video_tile.screen_share_popout", "Pop out the screen")
-              }
-              aria-pressed={poppedOut}
-              onClick={onTogglePopout}
-              tabIndex={focusable ? undefined : -1}
-              data-testid="spotlight_popout"
-            >
-              <PopOutIcon aria-hidden width={20} height={20} />
-            </button>
+      {visibleMedia?.type === "screen share" &&
+        (showPopoutButton || showDrawButton) && (
+          <div className={styles.topRightButtons}>
+            {visibleMedia.local ? (
+            <>
+              {showDrawButton && (
+                <button
+                  type="button"
+                  className={classNames(styles.expand)}
+                  aria-label={
+                    drawing
+                      ? t("video_tile.annotate_stop", "Stop drawing")
+                      : t("video_tile.annotate", "Draw on the screen")
+                  }
+                  aria-pressed={drawing}
+                  data-enabled={drawing || undefined}
+                  onClick={onToggleDrawing}
+                  tabIndex={focusable ? undefined : -1}
+                  data-testid="spotlight_draw"
+                >
+                  <EditIcon aria-hidden width={20} height={20} />
+                </button>
+              )}
+              {showPopoutButton && (
+                <button
+                  type="button"
+                  className={classNames(styles.expand)}
+                  aria-label={
+                    poppedOut
+                      ? t("video_tile.screen_share_popin", "Put the screen back")
+                      : t("video_tile.screen_share_popout", "Pop out the screen")
+                  }
+                  aria-pressed={poppedOut}
+                  onClick={onTogglePopout}
+                  tabIndex={focusable ? undefined : -1}
+                  data-testid="spotlight_popout"
+                >
+                  <PopOutIcon aria-hidden width={20} height={20} />
+                </button>
+              )}
+            </>
+          ) : (
+            <RemoteScreenShareTopControls
+              vm={visibleMedia}
+              showPopout={showPopoutButton}
+              showDraw={showDrawButton}
+              drawing={drawing}
+              poppedOut={poppedOut}
+              onToggleDrawing={onToggleDrawing}
+              onTogglePopout={onTogglePopout}
+              focusable={focusable}
+            />
           )}
         </div>
       )}
@@ -846,7 +1010,16 @@ export const SpotlightTile: FC<Props> = ({
 
       <div className={styles.bottomRightButtons}>
         {visibleMedia?.type === "screen share" && !visibleMedia.local && (
-          <ScreenShareVolumeButton vm={visibleMedia} />
+          <RemoteScreenShareControls
+            vm={visibleMedia}
+            focusable={focusable}
+            onHidden={() => {
+              // Hiding a share that is popped out closes the pop-out too, and
+              // drawing on a hidden share makes no sense.
+              if (popout?.mediaId === visibleMedia.id) popout.handle.close();
+              if (drawingMediaId === visibleMedia.id) setDrawingMediaId(null);
+            }}
+          />
         )}
         {platform === "desktop" && (
           <button

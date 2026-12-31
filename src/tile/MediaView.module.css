@@ -31,6 +31,14 @@ Please see LICENSE in the repository root for full details.
   display: none;
 }
 
+/* A hidden remote screen share: the stream stays mounted so activating is
+   instant, but the content is unreadable until the viewer taps it. The scale
+   keeps the blur from showing unblurred edges. */
+.media[data-blurred] video {
+  filter: blur(20px);
+  transform: scale(1.1);
+}
+
 .media.mirror video {
   transform: scaleX(-1);
   /* In FF if you add a transform: scale/translate/matrix filter on an element,

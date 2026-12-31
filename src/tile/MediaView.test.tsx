@@ -61,6 +61,19 @@ describe("MediaView", () => {
     });
   });
 
+  describe("blurred", () => {
+    test("is not set by default", () => {
+      render(<MediaView {...baseProps} />);
+      expect(screen.queryByTestId("videoTile")).not.toHaveAttribute(
+        "data-blurred",
+      );
+    });
+    test("is set when requested", () => {
+      render(<MediaView {...baseProps} blurred />);
+      expect(screen.getByTestId("videoTile")).toHaveAttribute("data-blurred");
+    });
+  });
+
   describe("name tag", () => {
     test("is shown with name", () => {
       render(<MediaView {...baseProps} displayName="Bob" />);

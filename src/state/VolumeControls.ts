@@ -5,7 +5,15 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { combineLatest, map, merge, of, Subject, switchMap } from "rxjs";
+import {
+  combineLatest,
+  type Observable,
+  map,
+  merge,
+  of,
+  Subject,
+  switchMap,
+} from "rxjs";
 
 import { type Behavior } from "./Behavior";
 import { type ObservableScope } from "./ObservableScope";
@@ -31,6 +39,11 @@ export interface VolumeControls {
 interface VolumeControlsInputs {
   pretendToBeDisconnected$: Behavior<boolean>;
   /**
+   * While true, the audio is forced silent without modifying the UI volume
+   * state, so the viewer's chosen volume is restored when it clears.
+   */
+  disabled$?: Observable<boolean>;
+  /**
    * The callback to run to notify the module performing audio playback of the
    * requested volume.
    */
@@ -51,7 +64,12 @@ interface VolumeControlsInputs {
  */
 export function createVolumeControls(
   scope: ObservableScope,
-  { pretendToBeDisconnected$, sink$, initialVolume = 1 }: VolumeControlsInputs,
+  {
+    pretendToBeDisconnected$,
+    disabled$ = of(false),
+    sink$,
+    initialVolume = 1,
+  }: VolumeControlsInputs,
 ): VolumeControls {
   const toggleMuted$ = new Subject<"toggle mute">();
   const adjustVolume$ = new Subject<number>();
@@ -96,9 +114,10 @@ export function createVolumeControls(
     pretendToBeDisconnected$.pipe(
       switchMap((disconnected) => (disconnected ? of(0) : playbackVolume$)),
     ),
+    disabled$,
   ])
     .pipe(scope.bind())
-    .subscribe(([sink, volume]) => sink(volume));
+    .subscribe(([sink, volume, disabled]) => sink(disabled ? 0 : volume));
 
   return {
     playbackVolume$,

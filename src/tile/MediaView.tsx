@@ -85,6 +85,12 @@ interface Props extends ComponentProps<typeof animated.div> {
    */
   transport?: Transport;
   /**
+   * Hide the video content behind a blur, keeping the stream mounted so that
+   * revealing it is instant. Used for a remote screen share until the viewer
+   * activates it.
+   */
+  blurred?: boolean;
+  /**
    * Called whenever the aspect ratio of the video content becomes known or
    * otherwise changes.
    */
@@ -123,6 +129,7 @@ export const MediaView: FC<Props> = ({
   showPipButton: showPipButtonProp = true,
   overlay,
   transport,
+  blurred = false,
   setVideoAspectRatio: setTheirVideoAspectRatio,
   ...props
 }) => {
@@ -231,6 +238,7 @@ export const MediaView: FC<Props> = ({
       ref={setRefs}
       data-testid="videoTile"
       data-video-enabled={video && videoEnabled}
+      data-blurred={blurred || undefined}
       data-video-fit={
         videoFit ?? autoVideoFit(videoAspectRatio, tileAspectRatio)
       }
