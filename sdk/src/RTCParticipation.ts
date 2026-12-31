@@ -313,6 +313,7 @@ export function createRTCParticipation(
       leave,
       state$,
       localMember$,
+      localParticipant$: backend.local.localParticipant$,
       remoteMembers$,
       publish: async (request) => backend.local.publish(request),
       unpublish: async (source) => backend.local.unpublish(source),

@@ -265,3 +265,16 @@ export const HostBridgeProvider = HostBridgeContext.Provider;
  */
 export const useHostBridge = (): HostBridge =>
   use(HostBridgeContext) ?? nullHostBridge;
+
+const WidgetHelpersContext = createContext<WidgetHelpers | null>(null);
+
+export const WidgetHelpersProvider = WidgetHelpersContext.Provider;
+
+/**
+ * The raw widget API handle, if running as a widget. Some host
+ * interactions — the native screen share protocol — talk to the raw
+ * transport, which the {@link HostBridge} does not cover, so they read
+ * this. Null standalone and in tests without a provider.
+ */
+export const useWidgetHelpers = (): WidgetHelpers | null =>
+  use(WidgetHelpersContext);

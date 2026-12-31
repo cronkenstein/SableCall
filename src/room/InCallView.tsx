@@ -26,7 +26,7 @@ import { useTranslation } from "react-i18next";
 import { Header, LeftNav, RightNav, RoomHeaderInfo } from "../Header";
 import { HeaderStyle, useUrlParams } from "../UrlParams";
 import { useCallViewKeyboardShortcuts } from "../useCallViewKeyboardShortcuts";
-import { useHostBridge } from "../HostBridge.ts";
+import { useHostBridge, useWidgetHelpers } from "../HostBridge.ts";
 import { useRootElement } from "../RootElementContext";
 import { observeElementSize$ } from "../utils/elementSize";
 import styles from "./InCallView.module.css";
@@ -216,6 +216,7 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
 
   const urlParams = useUrlParams();
   const hostBridge = useHostBridge();
+  const widget = useWidgetHelpers();
   const mediaDevices = useMediaDevices();
   const backgroundEffectsState$ = useBackgroundEffectsState$();
   // The element we have to draw the call in: the page, or the container a host
@@ -266,6 +267,7 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
         capture,
         backgroundEffectsState$,
         hostBridge,
+        widget,
         autoLeaveWhenOthersLeft,
         waitForCallPickup: waitForCallPickup && sendNotificationType === "ring",
         sentCallNotification$: createSentCallNotification$(
@@ -293,6 +295,7 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
     props.onLeft,
     urlParams,
     hostBridge,
+    widget,
     mediaDevices,
     backgroundEffectsState$,
     props.client,

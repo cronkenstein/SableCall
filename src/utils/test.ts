@@ -562,6 +562,7 @@ function mockSlotWithParticipation(
     leave: vi.fn(),
     state$,
     localMember$,
+    localParticipant$: constant(null),
     remoteMembers$,
     publish: vi.fn(async (request: PublishRequest) =>
       Promise.resolve(

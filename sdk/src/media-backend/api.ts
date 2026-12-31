@@ -177,6 +177,14 @@ export interface LocalMediaBackend extends LocalMemberMedia {
   readonly connectionState$: Behavior<MediaConnectionState | Error>;
 
   /**
+   * The backend's local publication surface, for a host that publishes
+   * media the backend did not capture itself (a native screen share
+   * streams it in over a side channel and publishes its own tracks).
+   * A LiveKit local participant, null until the connection has one.
+   */
+  readonly localParticipant$: Behavior<unknown>;
+
+  /**
    * Whether the local tracks reach the transport. The session sets it to
    * "joined and the homeserver is reachable". Remembered across connections:
    * the tracks are created on the first `true`, and their upstream is paused

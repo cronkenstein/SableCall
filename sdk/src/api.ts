@@ -184,6 +184,13 @@ export interface RTCParticipation {
   /** Null until our own membership has been seen in the room. */
   localMember$: Behavior<LocalRTCMember | null>;
   /**
+   * The backend's local publication surface, for a host that publishes media
+   * the backend did not capture itself (a native screen share publishes its
+   * own tracks on it). A LiveKit local participant, null until the
+   * connection has one.
+   */
+  localParticipant$: Behavior<unknown>;
+  /**
    * The slot's other members, each with the media this participation carries
    * for it. A call view needs nothing but this and `localMember$` to render.
    */

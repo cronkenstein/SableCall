@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => {
           "livekit-client",
           "matrix-js-sdk",
           "matrix-js-sdk/lib/@types/event",
+          "matrix-js-sdk/lib/autodiscovery",
           "matrix-js-sdk/lib/browser-index",
           "matrix-js-sdk/lib/client",
           "matrix-js-sdk/lib/crypto-api",

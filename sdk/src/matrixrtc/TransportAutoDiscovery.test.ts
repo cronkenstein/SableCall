@@ -48,7 +48,8 @@ function makeClient(): MockedObject<DiscoveryClient> {
 
 function makeWellKnownFetcher(wellKnown: IClientWellKnown = {}) {
   return vi.fn(
-    (_domain: string): Promise<IClientWellKnown> => Promise.resolve(wellKnown),
+    async (_domain: string): Promise<IClientWellKnown> =>
+      await Promise.resolve(wellKnown),
   );
 }
 

@@ -50,6 +50,7 @@ import { useRootElement } from "./RootElementContext";
 import {
   createWidgetHostBridge,
   HostBridgeProvider,
+  WidgetHelpersProvider,
   nullHostBridge,
 } from "./HostBridge";
 import { useInitial } from "./useInitial";
@@ -182,23 +183,25 @@ export const App: FC<Props> = ({ vm, widget }) => {
 
   return (
     <I18nextProvider i18n={i18n}>
-      <HostBridgeProvider value={hostBridge}>
-        <BrowserRouter>
-          <LocationUrlParamsProvider>
-            <HomeProvider>
-              <BackgroundProvider>
-                <ThemeProvider>
-                  <TooltipProvider>
-                    <Suspense fallback={null}>
-                      <MaybeAppBar>{content}</MaybeAppBar>
-                    </Suspense>
-                  </TooltipProvider>
-                </ThemeProvider>
-              </BackgroundProvider>
-            </HomeProvider>
-          </LocationUrlParamsProvider>
-        </BrowserRouter>
-      </HostBridgeProvider>
+      <WidgetHelpersProvider value={widget}>
+        <HostBridgeProvider value={hostBridge}>
+          <BrowserRouter>
+            <LocationUrlParamsProvider>
+              <HomeProvider>
+                <BackgroundProvider>
+                  <ThemeProvider>
+                    <TooltipProvider>
+                      <Suspense fallback={null}>
+                        <MaybeAppBar>{content}</MaybeAppBar>
+                      </Suspense>
+                    </TooltipProvider>
+                  </ThemeProvider>
+                </BackgroundProvider>
+              </HomeProvider>
+            </LocationUrlParamsProvider>
+          </BrowserRouter>
+        </HostBridgeProvider>
+      </WidgetHelpersProvider>
     </I18nextProvider>
   );
 };

@@ -38,6 +38,7 @@ import {
   combineLatest,
   distinctUntilChanged,
   filter,
+  finalize,
   firstValueFrom,
   fromEvent,
   map,
@@ -74,6 +75,12 @@ import { shouldEnableNativeNoiseSuppression } from "../../audio/noiseSuppression
 import { supportsRNNoiseProcessor } from "../../audio/RNNoiseProcessor";
 import { isFirefox, platform } from "../../Platform";
 import { setPipEnabled$ } from "../../controls";
+import {
+  isNativeScreenShareMode,
+  NativeScreenShareManager,
+} from "../../nativeShare/NativeScreenShare";
+import { type LocalParticipant } from "livekit-client";
+import { type WidgetHelpers } from "../../widget";
 import { TileStore } from "../TileStore";
 import { gridLikeLayout } from "../GridLikeLayout";
 import { spotlightExpandedLayout } from "../SpotlightExpandedLayout";
@@ -257,6 +264,12 @@ export interface CallViewModelOptions {
    * to know when the user joins or leaves. Defaults to no host.
    */
   hostBridge?: HostBridge;
+  /**
+   * The raw widget API handle, when running as a widget. The native screen
+   * share protocol talks to the raw transport, which the host bridge does not
+   * cover. Defaults to null.
+   */
+  widget?: WidgetHelpers | null;
   /** The style of header to show. Defaults to {@link HeaderStyle.Standard}. */
   header?: HeaderStyle;
   /** Whether the call controls should be shown. Defaults to true. */
@@ -539,6 +552,7 @@ export function createCallViewModel$(
   // so that callers which don't care (chiefly tests) behave as they always have.
   const {
     hostBridge = nullHostBridge,
+    widget = null,
     header = HeaderStyle.Standard,
     showControls = true,
     hideScreensharing = false,
@@ -662,9 +676,7 @@ export function createCallViewModel$(
     micProcessorConfig$,
     (config) => {
       if (config.denoise !== null && rnnoiseNoiseSuppression.getValue()) {
-        logger.warn(
-          "Disabling RNNoise setting after processor setup failure",
-        );
+        logger.warn("Disabling RNNoise setting after processor setup failure");
         rnnoiseNoiseSuppression.setValue(false);
       } else if (config.voice !== "off" && voiceEffect.getValue() !== "off") {
         logger.warn("Turning the voice changer off after it failed to start");
@@ -1597,14 +1609,45 @@ export function createCallViewModel$(
   );
 
   const screenShareError$ = new BehaviorSubject<Error | null>(null);
+
+  // Native screen share: WKWebView cannot capture system audio, so the
+  // hosting client captures natively (ScreenCaptureKit) and streams the
+  // media to the widget over a localhost WebSocket. The manager publishes
+  // the rebuilt tracks on the local participant, so E2EE and the room
+  // lifecycle stay identical to a getDisplayMedia share.
+  const isNative = isNativeScreenShareMode(widget);
+  const participant$ = scope.behavior(
+    rtcParticipation.localParticipant$.pipe(
+      map((p): LocalParticipant | null => p as LocalParticipant | null),
+    ),
+  );
+  let nativeScreenShare: NativeScreenShareManager | null = null;
+  if (isNative) {
+    const nativeScreenShareManager = new NativeScreenShareManager(
+      widget,
+      participant$,
+      logger,
+    );
+    nativeScreenShare = nativeScreenShareManager;
+    NEVER.pipe(
+      scope.bind(),
+      finalize(() => nativeScreenShareManager.dispose()),
+    ).subscribe();
+  }
+
   /**
    * Callback to toggle screen sharing. If null, screen sharing is not possible:
    * the platform cannot capture a screen, or the host hides the button.
    */
   const toggleScreenSharing =
-    hideScreensharing || !("getDisplayMedia" in (navigator.mediaDevices ?? {}))
+    hideScreensharing ||
+    (!isNative && !("getDisplayMedia" in (navigator.mediaDevices ?? {})))
       ? null
       : (): void => {
+          if (nativeScreenShare !== null) {
+            nativeScreenShare.requestToggle(sharingScreen$.value);
+            return;
+          }
           const track = screenShare$.value;
           (track === undefined
             ? rtcParticipation.publish({

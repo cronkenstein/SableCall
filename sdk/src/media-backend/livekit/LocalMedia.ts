@@ -205,6 +205,7 @@ export function createLivekitLocalMedia({
   return {
     connection$,
     connectionState$,
+    localParticipant$: participant$,
     tracks$,
     encryptionError$,
     setPublishing: (publish) => publishing$.next(publish),

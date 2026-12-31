@@ -46,6 +46,14 @@ import {
   MockRTCSession,
 } from "./utils/test";
 
+// Where the homeserver advertises no transport, discovery falls back to a
+// real .well-known fetch; unit tests must not race the network, so the
+// fetch fails fast and the chain lands on the host's fallback instead.
+vi.stubGlobal(
+  "fetch",
+  vi.fn().mockRejectedValue(new Error("no network in unit tests")),
+);
+
 const transport: UnstableLivekitTransport = {
   type: "livekit",
   livekit_service_url: "https://lk.example.org",
@@ -168,6 +176,7 @@ function setup(
       delegateDelayedLeave: fake.delegateDelayedLeave,
       local: {
         connectionState$: backendScope.behavior(fake.connectionState$),
+        localParticipant$: constant(null),
         setPublishing: fake.setPublishing,
         publishError$: constant(null),
         publish: vi.fn(),

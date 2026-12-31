@@ -38,10 +38,10 @@ export default {
     // Committed build output, not source
     "dist/**",
     "embedded/web/dist/**",
-    // Staged for the SDK port: native screen share moved out of the app's
-    // import graph with the v0.30.0 merge
+    // Staged for the SDK port: the Linux app-audio manager moved out of
+    // the app's import graph with the v0.30.0 merge and is not re-wired
+    // yet (the macOS native screen share manager is back in the graph)
     "src/nativeShare/AppAudioShare.ts",
-    "src/nativeShare/NativeScreenShare.ts",
   ],
   ignoreDependencies: [
     // Used in CSS

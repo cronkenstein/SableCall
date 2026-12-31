@@ -68,6 +68,8 @@ import {
   callViewModelOptionsFromParams,
   initialPublishRequests,
 } from "./CallViewModel.ts";
+import { NativeScreenShareManager } from "../../nativeShare/NativeScreenShare.ts";
+import { type WidgetHelpers } from "../../widget.ts";
 import { type Handler, MuteState } from "../MuteStates.ts";
 import {
   type LocalVideoMediaTrack,
@@ -1895,5 +1897,51 @@ describe("a camera with a video processor", () => {
 
     expect(participation!.unpublish).not.toHaveBeenCalled();
     expect(participation!.publish).not.toHaveBeenCalled();
+  });
+});
+
+describe("native screen share", () => {
+  const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
+  // The native manager only touches a sliver of the widget: the lazy actions
+  // it listens on and the transport it sends the toggle request over
+  const widget = {
+    lazyActions: { on: vi.fn(), off: vi.fn() },
+    api: { transport: { send: vi.fn().mockResolvedValue(undefined) } },
+  } as unknown as WidgetHelpers;
+
+  const setNativeMode = (): void => {
+    window.history.pushState({}, "", "?nativeScreenShare=true");
+    onTestFinished(() => window.history.pushState({}, "", "/"));
+  };
+
+  it("routes the screenshare toggle to the native manager", () => {
+    setNativeMode();
+    const requestToggle = vi.spyOn(
+      NativeScreenShareManager.prototype,
+      "requestToggle",
+    );
+    onTestFinished(() => requestToggle.mockRestore());
+    withCallViewModel(
+      {},
+      (vm) => {
+        // jsdom has no getDisplayMedia, so without the native path the
+        // toggle would be null
+        expect(vm.toggleScreenSharing).not.toBeNull();
+        vm.toggleScreenSharing!();
+      },
+      { widget },
+    );
+    expect(requestToggle).toHaveBeenCalledWith(false);
+  });
+
+  it("leaves the toggle out where the host is not native", () => {
+    withCallViewModel(
+      {},
+      (vm) => {
+        // jsdom has no getDisplayMedia and no native mode: no toggle at all
+        expect(vm.toggleScreenSharing).toBeNull();
+      },
+      { widget },
+    );
   });
 });
