@@ -413,6 +413,9 @@ class CapturedTrack {
         audioLevel$: constant(0),
         setAudioContext: () => {},
         setVolume: () => {},
+        // The microphone processor (RNNoise / voice changer) runs on the
+        // published track, not this lobby capture, which is a preview only
+        setProcessor: async () => {},
       };
     return {
       ...base,

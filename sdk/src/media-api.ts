@@ -49,6 +49,26 @@ export interface VideoProcessor {
 }
 
 /**
+ * Everything that runs on one of our own audio tracks before it is sent:
+ * noise suppression, a voice changer. The shape of a livekit-client
+ * TrackProcessor for audio, which passes straight through: it reads the
+ * processed track off itself after `init` and `restart`.
+ */
+export interface AudioProcessor {
+  name: string;
+  processedTrack?: MediaStreamTrack;
+  init(opts: {
+    track: MediaStreamTrack;
+    audioContext?: AudioContext;
+  }): Promise<void>;
+  restart?(opts: {
+    track: MediaStreamTrack;
+    audioContext?: AudioContext;
+  }): Promise<void>;
+  destroy(): Promise<void>;
+}
+
+/**
  * One thing to publish: a source, where to capture it from and how to encode
  * it. Where the device and the settings are left out, the browser's and
  * LiveKit's defaults apply.
@@ -151,7 +171,14 @@ export interface LocalMediaTrack {
 }
 
 export interface LocalAudioMediaTrack
-  extends AudioMediaTrack, LocalMediaTrack {}
+  extends AudioMediaTrack, LocalMediaTrack {
+  /**
+   * Noise suppression, a voice changer and the like; undefined removes the
+   * processor. Setting the instance that is already running is a no-op, so
+   * a caller reconfigures it in place rather than replacing it.
+   */
+  setProcessor(processor: AudioProcessor | undefined): Promise<void>;
+}
 
 export interface LocalVideoMediaTrack extends VideoMediaTrack, LocalMediaTrack {
   /**

@@ -12,6 +12,7 @@ import {
 } from "@livekit/components-core";
 import {
   type LocalParticipant,
+  LocalAudioTrack,
   LocalTrack,
   LocalVideoTrack,
   type Participant,
@@ -22,6 +23,7 @@ import {
   RoomEvent,
   Track,
   TrackEvent,
+  type TrackProcessor,
   type TrackPublication,
 } from "livekit-client";
 import {
@@ -41,12 +43,14 @@ import { type Behavior } from "../../reactive/Behavior";
 import { type ObservableScope } from "../../reactive/ObservableScope";
 import {
   type AudioMediaTrack,
+  type AudioProcessor,
   type LocalAudioMediaTrack,
   type LocalVideoMediaTrack,
   type MediaSource,
   type MediaStreamStats,
   type MediaTrack,
   type VideoMediaTrack,
+  type VideoProcessor,
 } from "../../media-api";
 import { MatrixRTCError } from "../../errors";
 import { facingModeOf } from "../../utils/facingMode";
@@ -234,7 +238,24 @@ export function createLocalLivekitMediaTrack(
       }
     },
   };
-  if (base.kind === "audio") return { ...base, ...local };
+  if (base.kind === "audio")
+    return {
+      ...base,
+      ...local,
+      // No adapter, as for the camera: the processor is already a
+      // livekit-client one, which LiveKit re-runs on every track restart
+      setProcessor: async (processor: AudioProcessor | undefined) => {
+        const track = publication.track;
+        if (!(track instanceof LocalAudioTrack)) return;
+        const current = track.getProcessor() as AudioProcessor | undefined;
+        if (processor === current) return;
+        if (processor)
+          await track.setProcessor(
+            processor as TrackProcessor<Track.Kind.Audio>,
+          );
+        else if (current) await track.stopProcessor();
+      },
+    };
 
   const videoTrack = (): LocalVideoTrack | undefined =>
     publication.track instanceof LocalVideoTrack
@@ -256,7 +277,7 @@ export function createLocalLivekitMediaTrack(
       });
       return track.mediaStreamTrack.getSettings().deviceId;
     },
-    setProcessor: async (processor) => {
+    setProcessor: async (processor: VideoProcessor | undefined) => {
       const track = videoTrack();
       // A camera that is off has a stopped track and takes the processor on
       // turning on again; one stopped for good takes none
